@@ -68,7 +68,7 @@ while True:
 
         # Yumruk (0 parmak) ve müzik açık mı ?
         if parmak_sayisi == 0 and muzik_acik == True:
-            print("YUMRUK! Müzik kapatıldı (Tarayıcıyı kapat)")
+            print("YUMRUK! Durum sıfırlandı (tarayıcı sekmesini elle kapat)")
             muzik_acik = False
 
     # Görüntüyü göster
