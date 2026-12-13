@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gesture import durumu_guncelle, parmaklari_say  # noqa: E402
+from gesture import ParmakSayisiFiltresi, durumu_guncelle, parmaklari_say  # noqa: E402
 
 
 def el(acik_parmaklar=(), bas_parmak_acik=False):
@@ -47,3 +47,34 @@ def test_rejects_short_landmark_list():
 ])
 def test_state_machine(parmak, acik, beklenen):
     assert durumu_guncelle(parmak, acik) == beklenen
+
+
+def test_filter_requires_consecutive_frames():
+    f = ParmakSayisiFiltresi(gerekli_kare=3)
+    assert f.guncelle(5) is None
+    assert f.guncelle(5) is None
+    assert f.guncelle(5) == 5
+
+
+def test_filter_ignores_single_frame_flicker():
+    f = ParmakSayisiFiltresi(gerekli_kare=3)
+    for _ in range(3):
+        f.guncelle(5)
+    assert f.guncelle(4) == 5      # tek karelik titreşim kabul edilmez
+    assert f.guncelle(5) == 5
+    for _ in range(3):
+        last = f.guncelle(0)
+    assert last == 0
+
+
+def test_filter_reset_clears_partial_candidate():
+    f = ParmakSayisiFiltresi(gerekli_kare=2)
+    f.guncelle(0)
+    f.sifirla()
+    assert f.guncelle(0) is None
+    assert f.guncelle(0) == 0
+
+
+def test_filter_rejects_invalid_frame_count():
+    with pytest.raises(ValueError):
+        ParmakSayisiFiltresi(gerekli_kare=0)

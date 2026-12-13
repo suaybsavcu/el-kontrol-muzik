@@ -4,7 +4,7 @@ import webbrowser  # Youtube açmak için
 import cv2
 import mediapipe as mp  # El algılama için
 
-from gesture import durumu_guncelle, parmaklari_say
+from gesture import ParmakSayisiFiltresi, durumu_guncelle, parmaklari_say
 
 VARSAYILAN_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -13,6 +13,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="El hareketiyle müzik açma")
     parser.add_argument("--camera", type=int, default=0, help="Kamera index'i (0 = bilgisayarın kamerası)")
     parser.add_argument("--url", default=VARSAYILAN_URL, help="5 parmak açılınca açılacak link")
+    parser.add_argument("--stable-frames", type=int, default=5,
+                        help="Hareketin kabul edilmesi için art arda gereken kare sayısı")
     args = parser.parse_args()
 
     if not hasattr(mp, "solutions"):
@@ -27,6 +29,7 @@ def main() -> None:
 
     # Müzik açık mı değil mi ?
     muzik_acik = False
+    filtre = ParmakSayisiFiltresi(gerekli_kare=args.stable_frames)
 
     kamera = cv2.VideoCapture(args.camera)
     if not kamera.isOpened():
@@ -56,12 +59,17 @@ def main() -> None:
             cv2.putText(goruntu, f'Parmak: {parmak_sayisi}', (10, 50),
                         cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 255, 0), 3)
 
-            muzik_acik, aksiyon = durumu_guncelle(parmak_sayisi, muzik_acik)
-            if aksiyon == "ac":
-                print("5 PARMAK! Müzik Açılıyor...")
-                webbrowser.open(args.url)
-            elif aksiyon == "sifirla":
-                print("YUMRUK! Durum sıfırlandı (tarayıcı sekmesini elle kapat)")
+            # Titreşimi önlemek için yalnızca art arda aynı kalan sayıya göre karar ver.
+            kararli_sayi = filtre.guncelle(parmak_sayisi)
+            if kararli_sayi is not None:
+                muzik_acik, aksiyon = durumu_guncelle(kararli_sayi, muzik_acik)
+                if aksiyon == "ac":
+                    print("5 PARMAK! Müzik Açılıyor...")
+                    webbrowser.open(args.url)
+                elif aksiyon == "sifirla":
+                    print("YUMRUK! Durum sıfırlandı (tarayıcı sekmesini elle kapat)")
+        else:
+            filtre.sifirla()
 
         cv2.imshow('EL KONTROL', goruntu)
 

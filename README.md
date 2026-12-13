@@ -9,6 +9,7 @@ Mediapipe kütüphanesi ile el ve parmakları algılar ve belirli hareketlere g�
 - 5 parmak açıldığında müzik başlatma
 - Yumruk yapıldığında durumu sıfırlama (müziği tekrar açmaya hazır hale gelir; tarayıcı sekmesi elle kapatılır)
 - Gerçek zamanlı el algılama ve çizim
+- Titreşim filtresi: hareket ancak art arda `--stable-frames` (varsayılan 5) kare boyunca aynı kalırsa uygulanır, tek karelik yanlış algılamalar müziği açmaz
 - OpenCV ve Mediapipe ile kolay kullanım
 
 ---
@@ -34,13 +35,14 @@ Seçenekler:
 ```bash
 python main.py --camera 1                                  # farklı kamera
 python main.py --url "https://www.youtube.com/watch?v=..."  # kendi şarkın
+python main.py --stable-frames 8                           # daha kararlı (daha geç tepki)
 ```
 
 ## Proje Yapısı
 
 ```
 ├── main.py           # kamera döngüsü, mediapipe el algılama, tarayıcı
-├── gesture.py        # parmak sayma + müzik durum makinesi (saf Python)
+├── gesture.py        # parmak sayma, titreşim filtresi, müzik durum makinesi (saf Python)
 ├── tests/            # gesture.py birim testleri (kamera gerekmez)
 └── requirements.txt
 ```

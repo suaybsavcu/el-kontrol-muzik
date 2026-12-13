@@ -38,3 +38,34 @@ def durumu_guncelle(parmak_sayisi: int, muzik_acik: bool) -> Tuple[bool, Optiona
     if parmak_sayisi == 0 and muzik_acik:
         return False, "sifirla"
     return muzik_acik, None
+
+
+class ParmakSayisiFiltresi:
+    """Parmak sayısını kareler arasında kararlı hale getirir (debounce).
+
+    El algılama tek tek karelerde titreyebilir (ör. açık el bir karede 4 görünür).
+    Filtre, aynı değer art arda `gerekli_kare` kez görülmeden yeni değeri kabul
+    etmez; böylece müzik yanlışlıkla açılmaz ya da sıfırlanmaz.
+    """
+
+    def __init__(self, gerekli_kare: int = 5):
+        if gerekli_kare < 1:
+            raise ValueError(f"gerekli_kare en az 1 olmalı, verilen: {gerekli_kare}")
+        self.gerekli_kare = gerekli_kare
+        self.kararli: Optional[int] = None
+        self._aday: Optional[int] = None
+        self._sayac = 0
+
+    def guncelle(self, parmak_sayisi: int) -> Optional[int]:
+        """Yeni ölçümü ekler ve kararlı parmak sayısını (henüz yoksa None) döndürür."""
+        if parmak_sayisi == self._aday:
+            self._sayac += 1
+        else:
+            self._aday, self._sayac = parmak_sayisi, 1
+        if self._sayac >= self.gerekli_kare:
+            self.kararli = self._aday
+        return self.kararli
+
+    def sifirla(self) -> None:
+        """El görüntüden çıkınca çağrılır; yarım kalan aday sayımı temizler."""
+        self._aday, self._sayac = None, 0
