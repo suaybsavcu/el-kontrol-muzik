@@ -9,6 +9,7 @@ Mediapipe kütüphanesi ile el ve parmakları algılar ve belirli hareketlere g�
 - 5 parmak açıldığında müzik başlatma
 - Yumruk yapıldığında durumu sıfırlama (müziği tekrar açmaya hazır hale gelir; tarayıcı sekmesi elle kapatılır)
 - Gerçek zamanlı el algılama ve çizim
+- Sağ ve sol elde doğru parmak sayımı: baş parmağın açık olup olmadığı, elin yönüne (işaret ve serçe parmak köklerinin konumu) göre belirlenir
 - Titreşim filtresi: hareket ancak art arda `--stable-frames` (varsayılan 5) kare boyunca aynı kalırsa uygulanır, tek karelik yanlış algılamalar müziği açmaz
 - OpenCV ve Mediapipe ile kolay kullanım
 

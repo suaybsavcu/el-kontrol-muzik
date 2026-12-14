@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gesture import ParmakSayisiFiltresi, durumu_guncelle, parmaklari_say  # noqa: E402
+from gesture import ParmakSayisiFiltresi, durumu_guncelle, el_yonu, parmaklari_say  # noqa: E402
 
 
 def el(acik_parmaklar=(), bas_parmak_acik=False):
@@ -19,6 +19,32 @@ def el(acik_parmaklar=(), bas_parmak_acik=False):
     pts[3] = SimpleNamespace(x=0.5, y=0.5)
     pts[4] = SimpleNamespace(x=0.4 if bas_parmak_acik else 0.6, y=0.5)
     return pts
+
+
+def aynali(pts):
+    """Eli yatayda aynalar (sağ el <-> sol el / selfie görüntüsü)."""
+    return [SimpleNamespace(x=1.0 - p.x, y=p.y) for p in pts]
+
+
+def yonlu_el(acik_parmaklar=(), bas_parmak_acik=False):
+    """Serçe tarafı sağda olan el (işaret kökü x=0.45, serçe kökü x=0.6)."""
+    pts = el(acik_parmaklar, bas_parmak_acik)
+    pts[5] = SimpleNamespace(x=0.45, y=0.6)
+    pts[17] = SimpleNamespace(x=0.6, y=0.6)
+    return pts
+
+
+def test_hand_direction():
+    assert el_yonu(yonlu_el()) == 1
+    assert el_yonu(aynali(yonlu_el())) == -1
+
+
+@pytest.mark.parametrize("bas_acik", [True, False])
+def test_thumb_works_for_both_hands(bas_acik):
+    sag = yonlu_el((8, 12, 16, 20), bas_parmak_acik=bas_acik)
+    beklenen = 5 if bas_acik else 4
+    assert parmaklari_say(sag) == beklenen
+    assert parmaklari_say(aynali(sag)) == beklenen
 
 
 def test_open_hand_counts_five():

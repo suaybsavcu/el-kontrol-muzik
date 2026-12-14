@@ -7,6 +7,18 @@ from typing import Optional, Sequence, Tuple
 # Mediapipe el noktaları: parmak uçları ve bir alt eklemleri.
 BAS_PARMAK_UC, BAS_PARMAK_EKLEM = 4, 3
 PARMAK_UCLARI = (8, 12, 16, 20)  # işaret, orta, yüzük, serçe
+ISARET_KOK, SERCE_KOK = 5, 17  # işaret ve serçe parmağın avuç içi eklemleri (MCP)
+
+
+def el_yonu(landmarks: Sequence) -> int:
+    """Elin görüntüdeki yönünü döndürür: serçe tarafı sağdaysa +1, soldaysa -1.
+
+    Sağ/sol el ya da aynalanmış (selfie) görüntü fark etmeksizin baş parmağın
+    hangi yöne açılacağını belirlemek için kullanılır. İki kök nokta aynı x'teyse
+    (el tam yandan görünüyorsa) eski varsayım olan +1 döner.
+    """
+    fark = landmarks[SERCE_KOK].x - landmarks[ISARET_KOK].x
+    return -1 if fark < 0 else 1
 
 
 def parmaklari_say(landmarks: Sequence) -> int:
@@ -15,11 +27,13 @@ def parmaklari_say(landmarks: Sequence) -> int:
     `landmarks`: `.x` ve `.y` alanı olan 21 noktalık liste (mediapipe `el.landmark`).
     Görüntü koordinatlarında y aşağı doğru artar, bu yüzden açık bir parmağın ucu
     iki eklem altındaki noktadan daha küçük y değerine sahiptir. Baş parmak yana
-    açıldığı için x eksenine göre kontrol edilir.
+    açıldığı için x eksenine göre, serçe parmağın ters yönünde uzanıyorsa açık
+    sayılır; böylece hem sağ hem sol elde doğru çalışır.
     """
     if len(landmarks) < 21:
         raise ValueError(f"21 el noktası bekleniyordu, gelen: {len(landmarks)}")
-    acik = int(landmarks[BAS_PARMAK_UC].x < landmarks[BAS_PARMAK_EKLEM].x)
+    bas_dx = landmarks[BAS_PARMAK_UC].x - landmarks[BAS_PARMAK_EKLEM].x
+    acik = int(bas_dx * el_yonu(landmarks) < 0)
     for uc in PARMAK_UCLARI:
         acik += int(landmarks[uc].y < landmarks[uc - 2].y)
     return acik
