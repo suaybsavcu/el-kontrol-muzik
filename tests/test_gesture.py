@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gesture import ParmakSayisiFiltresi, durumu_guncelle, el_yonu, parmaklari_say  # noqa: E402
+from gesture import CalmaListesi, ParmakSayisiFiltresi, durumu_guncelle, el_yonu, parmaklari_say  # noqa: E402
 
 
 def el(acik_parmaklar=(), bas_parmak_acik=False):
@@ -104,3 +104,19 @@ def test_filter_reset_clears_partial_candidate():
 def test_filter_rejects_invalid_frame_count():
     with pytest.raises(ValueError):
         ParmakSayisiFiltresi(gerekli_kare=0)
+
+
+def test_playlist_cycles_through_links():
+    liste = CalmaListesi(["a", " b ", ""])
+    assert len(liste) == 2
+    assert [liste.siradaki() for _ in range(5)] == ["a", "b", "a", "b", "a"]
+
+
+def test_playlist_with_single_link_repeats_it():
+    liste = CalmaListesi(["tek"])
+    assert liste.siradaki() == liste.siradaki() == "tek"
+
+
+def test_playlist_rejects_empty():
+    with pytest.raises(ValueError):
+        CalmaListesi(["", "  "])

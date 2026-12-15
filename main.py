@@ -4,7 +4,7 @@ import webbrowser  # Youtube açmak için
 import cv2
 import mediapipe as mp  # El algılama için
 
-from gesture import ParmakSayisiFiltresi, durumu_guncelle, parmaklari_say
+from gesture import CalmaListesi, ParmakSayisiFiltresi, durumu_guncelle, parmaklari_say
 
 VARSAYILAN_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -12,10 +12,12 @@ VARSAYILAN_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 def main() -> None:
     parser = argparse.ArgumentParser(description="El hareketiyle müzik açma")
     parser.add_argument("--camera", type=int, default=0, help="Kamera index'i (0 = bilgisayarın kamerası)")
-    parser.add_argument("--url", default=VARSAYILAN_URL, help="5 parmak açılınca açılacak link")
+    parser.add_argument("--url", action="append", default=None,
+                        help="5 parmak açılınca açılacak link; birden fazla verilirse sırayla açılır")
     parser.add_argument("--stable-frames", type=int, default=5,
                         help="Hareketin kabul edilmesi için art arda gereken kare sayısı")
     args = parser.parse_args()
+    calma_listesi = CalmaListesi(args.url or [VARSAYILAN_URL])
 
     if not hasattr(mp, "solutions"):
         # mediapipe >= 0.10.30 eski "solutions" API'sini kaldırdı.
@@ -37,7 +39,8 @@ def main() -> None:
 
     print("Program başladı!")
     print("5 Parmak aç = Müzik başlat")
-    print("Yumruk yap = durumu sıfırla")
+    print("Yumruk yap = durumu sıfırla (sonraki 5 parmak listedeki sıradaki linki açar)")
+    print(f"Çalma listesinde {len(calma_listesi)} link var")
     print("Çıkmak için Q tuşuna bas")
 
     while True:
@@ -64,8 +67,9 @@ def main() -> None:
             if kararli_sayi is not None:
                 muzik_acik, aksiyon = durumu_guncelle(kararli_sayi, muzik_acik)
                 if aksiyon == "ac":
-                    print("5 PARMAK! Müzik Açılıyor...")
-                    webbrowser.open(args.url)
+                    link = calma_listesi.siradaki()
+                    print(f"5 PARMAK! Müzik Açılıyor... {link}")
+                    webbrowser.open(link)
                 elif aksiyon == "sifirla":
                     print("YUMRUK! Durum sıfırlandı (tarayıcı sekmesini elle kapat)")
         else:

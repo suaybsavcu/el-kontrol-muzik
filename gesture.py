@@ -2,7 +2,7 @@
 
 Kamera veya mediapipe gerektirmez, bu yüzden birim testleriyle doğrulanabilir.
 """
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 # Mediapipe el noktaları: parmak uçları ve bir alt eklemleri.
 BAS_PARMAK_UC, BAS_PARMAK_EKLEM = 4, 3
@@ -83,3 +83,27 @@ class ParmakSayisiFiltresi:
     def sifirla(self) -> None:
         """El görüntüden çıkınca çağrılır; yarım kalan aday sayımı temizler."""
         self._aday, self._sayac = None, 0
+
+
+class CalmaListesi:
+    """Sırayla açılacak linkler. Her "ac" aksiyonunda bir sonraki şarkıya geçer.
+
+    Liste sona gelince başa döner. Tek link verilirse her seferinde aynı link açılır
+    (eski davranış). Böylece "5 parmak -> yumruk -> 5 parmak" ile sıradaki şarkı açılır.
+    """
+
+    def __init__(self, linkler: Sequence[str]):
+        temiz: List[str] = [l.strip() for l in linkler if l and l.strip()]
+        if not temiz:
+            raise ValueError("Çalma listesi en az bir link içermeli")
+        self.linkler = temiz
+        self._sira = 0
+
+    def siradaki(self) -> str:
+        """Sıradaki linki döndürür ve imleci bir ilerletir (sonda başa sarar)."""
+        link = self.linkler[self._sira]
+        self._sira = (self._sira + 1) % len(self.linkler)
+        return link
+
+    def __len__(self) -> int:
+        return len(self.linkler)
