@@ -4,7 +4,8 @@ import webbrowser  # Youtube açmak için
 import cv2
 import mediapipe as mp  # El algılama için
 
-from gesture import CalmaListesi, ParmakSayisiFiltresi, durumu_guncelle, parmaklari_say
+from gesture import (CalmaListesi, NoktaKaydedici, ParmakSayisiFiltresi, durumu_guncelle,
+                     parmaklari_say)
 
 VARSAYILAN_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -16,8 +17,11 @@ def main() -> None:
                         help="5 parmak açılınca açılacak link; birden fazla verilirse sırayla açılır")
     parser.add_argument("--stable-frames", type=int, default=5,
                         help="Hareketin kabul edilmesi için art arda gereken kare sayısı")
+    parser.add_argument("--record", default=None, metavar="CSV",
+                        help="Kararlı parmak sayısını etiket alarak normalize el noktalarını bu CSV'ye ekle")
     args = parser.parse_args()
     calma_listesi = CalmaListesi(args.url or [VARSAYILAN_URL])
+    kaydedici = NoktaKaydedici(args.record) if args.record else None
 
     if not hasattr(mp, "solutions"):
         # mediapipe >= 0.10.30 eski "solutions" API'sini kaldırdı.
@@ -64,6 +68,9 @@ def main() -> None:
 
             # Titreşimi önlemek için yalnızca art arda aynı kalan sayıya göre karar ver.
             kararli_sayi = filtre.guncelle(parmak_sayisi)
+            if kaydedici is not None and kararli_sayi is not None and kararli_sayi == parmak_sayisi:
+                # Sadece filtreyle uyumlu (kararlı) kareleri kaydet: daha temiz etiketler.
+                kaydedici.kaydet(kararli_sayi, el.landmark)
             if kararli_sayi is not None:
                 muzik_acik, aksiyon = durumu_guncelle(kararli_sayi, muzik_acik)
                 if aksiyon == "ac":
@@ -84,6 +91,9 @@ def main() -> None:
     kamera.release()
     cv2.destroyAllWindows()
     hands.close()
+    if kaydedici is not None:
+        kaydedici.kapat()
+        print(f"{kaydedici.sayac} örnek kaydedildi: {args.record}")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ Mediapipe kütüphanesi ile el ve parmakları algılar ve belirli hareketlere g�
 - Yumruk yapıldığında durumu sıfırlama (müziği tekrar açmaya hazır hale gelir; tarayıcı sekmesi elle kapatılır)
 - Gerçek zamanlı el algılama ve çizim
 - Sağ ve sol elde doğru parmak sayımı: baş parmağın açık olup olmadığı, elin yönüne (işaret ve serçe parmak köklerinin konumu) göre belirlenir
+- Veri toplama: `--record` ile normalize edilmiş el noktaları etiketli CSV olarak kaydedilir
 - Titreşim filtresi: hareket ancak art arda `--stable-frames` (varsayılan 5) kare boyunca aynı kalırsa uygulanır, tek karelik yanlış algılamalar müziği açmaz
 - OpenCV ve Mediapipe ile kolay kullanım
 
@@ -39,13 +40,18 @@ python main.py --camera 1                                  # farklı kamera
 python main.py --url "https://www.youtube.com/watch?v=..."  # kendi şarkın
 python main.py --url "https://...sarki1" --url "https://...sarki2"  # çalma listesi (sırayla)
 python main.py --stable-frames 8                           # daha kararlı (daha geç tepki)
+python main.py --record veri/el_noktalari.csv              # el noktalarını etiketli olarak kaydet
 ```
+
+### Veri toplama (`--record`)
+
+`--record` verilirse, parmak sayısı kararlı olduğu her karede o elin 21 noktası CSV'ye eklenir: `etiket, x0, y0, ..., x20, y20` (etiket = kararlı parmak sayısı, 0–5). Noktalar bileğe göre ötelenip en uzak noktaya bölünerek normalize edilir (`normalize_noktalar`), yani elin karedeki konumu ve kameraya uzaklığı özellikleri değiştirmez. Dosya varsa sona eklenir. Bu veri, kural tabanlı sayıma alternatif bir makine öğrenmesi sınıflandırıcısı eğitmek için kullanılabilir.
 
 ## Proje Yapısı
 
 ```
 ├── main.py           # kamera döngüsü, mediapipe el algılama, tarayıcı
-├── gesture.py        # parmak sayma, titreşim filtresi, müzik durum makinesi, çalma listesi (saf Python)
+├── gesture.py        # parmak sayma, titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
 ├── tests/            # gesture.py birim testleri (kamera gerekmez)
 └── requirements.txt
 ```

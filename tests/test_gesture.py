@@ -7,7 +7,19 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gesture import CalmaListesi, ParmakSayisiFiltresi, durumu_guncelle, el_yonu, parmaklari_say  # noqa: E402
+import csv  # noqa: E402
+
+from gesture import (  # noqa: E402
+    CSV_BASLIK,
+    OZELLIK_SAYISI,
+    CalmaListesi,
+    NoktaKaydedici,
+    ParmakSayisiFiltresi,
+    durumu_guncelle,
+    el_yonu,
+    normalize_noktalar,
+    parmaklari_say,
+)
 
 
 def el(acik_parmaklar=(), bas_parmak_acik=False):
@@ -120,3 +132,38 @@ def test_playlist_with_single_link_repeats_it():
 def test_playlist_rejects_empty():
     with pytest.raises(ValueError):
         CalmaListesi(["", "  "])
+
+
+def test_normalize_is_translation_and_scale_invariant():
+    pts = yonlu_el(acik_parmaklar=(8, 12), bas_parmak_acik=True)
+    kaydir_buyut = [SimpleNamespace(x=0.1 + 0.5 * p.x, y=0.2 + 0.5 * p.y) for p in pts]
+    a, b = normalize_noktalar(pts), normalize_noktalar(kaydir_buyut)
+    assert len(a) == OZELLIK_SAYISI
+    assert a == pytest.approx(b, abs=1e-5)
+    assert a[0] == 0.0 and a[1] == 0.0  # bilek orijinde
+    assert max(abs(v) for v in a) <= 1.0 + 1e-9
+
+
+def test_normalize_degenerate_hand_returns_zeros():
+    pts = [SimpleNamespace(x=0.3, y=0.3) for _ in range(21)]
+    assert normalize_noktalar(pts) == [0.0] * OZELLIK_SAYISI
+
+
+def test_normalize_rejects_short_input():
+    with pytest.raises(ValueError):
+        normalize_noktalar([SimpleNamespace(x=0, y=0)] * 5)
+
+
+def test_kaydedici_writes_header_once_and_appends(tmp_path):
+    yol = str(tmp_path / "noktalar.csv")
+    k = NoktaKaydedici(yol)
+    k.kaydet(5, yonlu_el(acik_parmaklar=(8, 12, 16, 20), bas_parmak_acik=True))
+    k.kapat()
+    k = NoktaKaydedici(yol)
+    k.kaydet(0, yonlu_el())
+    k.kapat()
+    with open(yol, newline="", encoding="utf-8") as f:
+        satirlar = list(csv.reader(f))
+    assert satirlar[0] == CSV_BASLIK
+    assert [r[0] for r in satirlar[1:]] == ["5", "0"]
+    assert all(len(r) == 1 + OZELLIK_SAYISI for r in satirlar[1:])

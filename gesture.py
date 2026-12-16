@@ -2,7 +2,10 @@
 
 Kamera veya mediapipe gerektirmez, bu yüzden birim testleriyle doğrulanabilir.
 """
-from typing import List, Optional, Sequence, Tuple
+import csv
+import math
+import os
+from typing import List, Optional, Sequence, TextIO, Tuple
 
 # Mediapipe el noktaları: parmak uçları ve bir alt eklemleri.
 BAS_PARMAK_UC, BAS_PARMAK_EKLEM = 4, 3
@@ -107,3 +110,49 @@ class CalmaListesi:
 
     def __len__(self) -> int:
         return len(self.linkler)
+
+
+BILEK = 0  # mediapipe: bilek noktası
+OZELLIK_SAYISI = 42  # 21 nokta x (x, y)
+CSV_BASLIK = ["etiket"] + [f"{eksen}{i}" for i in range(21) for eksen in ("x", "y")]
+
+
+def normalize_noktalar(landmarks: Sequence) -> List[float]:
+    """21 el noktasını konum ve ölçekten bağımsız 42 boyutlu özelliğe çevirir.
+
+    Noktalar bileğe göre ötelenir ve bilekten en uzak noktanın mesafesine bölünür;
+    böylece el kameraya yakın/uzak ya da karenin herhangi bir yerinde olsa da aynı
+    hareket benzer bir vektör üretir. İleride bir sınıflandırıcı (ör. k-NN, MLP)
+    eğitmek için kullanılır.
+    """
+    if len(landmarks) < 21:
+        raise ValueError(f"21 el noktası bekleniyordu, gelen: {len(landmarks)}")
+    bx, by = landmarks[BILEK].x, landmarks[BILEK].y
+    rel = [(p.x - bx, p.y - by) for p in landmarks[:21]]
+    olcek = max(math.hypot(x, y) for x, y in rel)
+    if olcek == 0:
+        return [0.0] * OZELLIK_SAYISI
+    return [round(v / olcek, 6) for xy in rel for v in xy]
+
+
+class NoktaKaydedici:
+    """Etiketli el noktası örneklerini CSV'ye yazar (`etiket, x0, y0, ..., x20, y20`).
+
+    Dosya yoksa başlık satırı eklenir, varsa sona eklenir; böylece birden fazla
+    oturumda toplanan örnekler tek veri setinde birikir.
+    """
+
+    def __init__(self, yol: str):
+        yeni = not os.path.exists(yol) or os.path.getsize(yol) == 0
+        self._dosya: TextIO = open(yol, "a", newline="", encoding="utf-8")
+        self._yazici = csv.writer(self._dosya)
+        if yeni:
+            self._yazici.writerow(CSV_BASLIK)
+        self.sayac = 0
+
+    def kaydet(self, etiket: int, landmarks: Sequence) -> None:
+        self._yazici.writerow([etiket] + normalize_noktalar(landmarks))
+        self.sayac += 1
+
+    def kapat(self) -> None:
+        self._dosya.close()
