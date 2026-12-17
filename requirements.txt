@@ -1,3 +1,5 @@
 opencv-python
+scikit-learn
+joblib
 mediapipe>=0.10.9,<0.10.30  # solutions.hands API; 0.10.30+ removed it
 pytest

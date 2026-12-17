@@ -47,12 +47,22 @@ python main.py --record veri/el_noktalari.csv              # el noktalarını et
 
 `--record` verilirse, parmak sayısı kararlı olduğu her karede o elin 21 noktası CSV'ye eklenir: `etiket, x0, y0, ..., x20, y20` (etiket = kararlı parmak sayısı, 0–5). Noktalar bileğe göre ötelenip en uzak noktaya bölünerek normalize edilir (`normalize_noktalar`), yani elin karedeki konumu ve kameraya uzaklığı özellikleri değiştirmez. Dosya varsa sona eklenir. Bu veri, kural tabanlı sayıma alternatif bir makine öğrenmesi sınıflandırıcısı eğitmek için kullanılabilir.
 
+### Sınıflandırıcı eğitimi (`train_classifier.py`)
+
+```bash
+python train_classifier.py --data veri/el_noktalari.csv --k 5 --test-size 0.2
+python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --metrics-json metrics.json
+```
+
+Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k-NN eğitilir ve test kümesinde accuracy, macro F1 ve confusion matrix yazdırılır. Etiketler kural tabanlı sayımdan geldiği için bu skor modelin kuralı ne kadar iyi taklit ettiğini gösterir; gerçek doğruluk için elle kontrol edilmiş bir test kümesi gerekir.
+
 ## Proje Yapısı
 
 ```
 ├── main.py           # kamera döngüsü, mediapipe el algılama, tarayıcı
 ├── gesture.py        # parmak sayma, titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
-├── tests/            # gesture.py birim testleri (kamera gerekmez)
+├── train_classifier.py  # --record CSV'sinden k-NN eğitimi ve değerlendirmesi (accuracy, macro F1, confusion matrix)
+├── tests/            # gesture.py ve train_classifier.py birim testleri (kamera gerekmez)
 └── requirements.txt
 ```
 
