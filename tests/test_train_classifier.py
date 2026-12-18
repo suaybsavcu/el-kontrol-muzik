@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 pytest.importorskip("sklearn")
 
 from gesture import CSV_BASLIK, OZELLIK_SAYISI  # noqa: E402
-from train_classifier import format_confusion_matrix, load_dataset, main, train_and_evaluate  # noqa: E402
+from train_classifier import format_confusion_matrix, load_dataset, main, select_k, train_and_evaluate  # noqa: E402
 
 
 def _write_clustered_csv(path, per_class=20, labels=(0, 2, 5), noise=0.02, seed=0):
@@ -85,3 +85,43 @@ def test_cli_writes_metrics_and_model(tmp_path, capsys):
     assert "accuracy" in capsys.readouterr().out
     assert json.loads(metrics_path.read_text(encoding="utf-8"))["accuracy"] == pytest.approx(1.0)
     assert model_path.exists()
+
+
+def test_select_k_returns_scores_and_prefers_small_k_on_ties(tmp_path):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=10)
+    X, y = load_dataset(str(path))
+    best, scores = select_k(X, y, [5, 1, 3])
+    assert sorted(scores) == [1, 3, 5]
+    assert all(0.0 <= v <= 1.0 for v in scores.values())
+    # Ayrık kümelerde tüm k'lar 1.0 alır; eşitlikte en küçük k seçilir.
+    assert best == 1
+
+
+def test_select_k_skips_candidates_larger_than_fold(tmp_path):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=4)
+    X, y = load_dataset(str(path))
+    _, scores = select_k(X, y, [1, 50])
+    assert list(scores) == [1]
+    with pytest.raises(ValueError):
+        select_k(X, y, [0])
+
+
+def test_train_and_evaluate_with_cv_reports_cv_scores(tmp_path):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=15)
+    X, y = load_dataset(str(path))
+    _, metrics = train_and_evaluate(X, y, k=99, k_candidates=[1, 3, 5])
+    assert set(metrics["cv_macro_f1"]) == {"1", "3", "5"}
+    assert metrics["k"] in (1, 3, 5)
+
+
+def test_main_cv_k_writes_selected_k(tmp_path, capsys):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=15)
+    out = tmp_path / "metrics.json"
+    main(["--data", str(path), "--cv-k", "1,3", "--metrics-json", str(out)])
+    metrics = json.loads(out.read_text(encoding="utf-8"))
+    assert metrics["k"] in (1, 3) and "cv_macro_f1" in metrics
+    assert "seçilen k=" in capsys.readouterr().out

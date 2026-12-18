@@ -52,9 +52,12 @@ python main.py --record veri/el_noktalari.csv              # el noktalarını et
 ```bash
 python train_classifier.py --data veri/el_noktalari.csv --k 5 --test-size 0.2
 python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --metrics-json metrics.json
+python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı çapraz doğrulamayla seç
 ```
 
 Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k-NN eğitilir ve test kümesinde accuracy, macro F1 ve confusion matrix yazdırılır. Etiketler kural tabanlı sayımdan geldiği için bu skor modelin kuralı ne kadar iyi taklit ettiğini gösterir; gerçek doğruluk için elle kontrol edilmiş bir test kümesi gerekir.
+
+`--cv-k` verilirse komşu sayısı yalnızca eğitim kümesinde katmanlı k-katlı çapraz doğrulamayla (ortalama macro F1) seçilir; test kümesi seçime karışmadığı için raporlanan test skoru iyimser olmaz. Adayların CV skorları `--metrics-json` çıktısında `cv_macro_f1` altında yer alır.
 
 ## Proje Yapısı
 

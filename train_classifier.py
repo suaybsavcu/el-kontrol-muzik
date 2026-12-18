@@ -4,11 +4,13 @@ Kullanım:
     python main.py --record veri/el_noktalari.csv          # önce veri topla
     python train_classifier.py --data veri/el_noktalari.csv --k 5 --test-size 0.2
     python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib
+    python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı CV ile seç
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
 olarak eğitim / test diye ayrılır; test kümesinde accuracy, macro F1 ve confusion
-matrix raporlanır.
+matrix raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümesinde katmanlı
+çapraz doğrulama (macro F1) ile seçilir; test kümesi seçimde hiç kullanılmaz.
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
 "model kuralı ne kadar iyi taklit ediyor" sorusunun cevabıdır. Gerçek doğruluk için
@@ -18,7 +20,7 @@ import argparse
 import csv
 import json
 from collections import Counter
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from gesture import CSV_BASLIK, OZELLIK_SAYISI
 
@@ -44,9 +46,42 @@ def load_dataset(path: str) -> Tuple[List[List[float]], List[int]]:
     return X, y
 
 
+def select_k(X_train: List[List[float]], y_train: List[int], candidates: Sequence[int],
+             folds: int = 5, seed: int = 42) -> Tuple[int, Dict[int, float]]:
+    """Eğitim kümesinde katmanlı k-katlı CV ile en iyi k-NN komşu sayısını seçer.
+
+    Skor: CV katlarının ortalama macro F1'i. Eşitlikte küçük k seçilir (daha basit model).
+    Kat sayısı en küçük sınıfın örnek sayısıyla sınırlanır. Döndürür: (en iyi k, {k: skor}).
+    """
+    from sklearn.model_selection import StratifiedKFold, cross_val_score
+    from sklearn.neighbors import KNeighborsClassifier
+
+    if not candidates or any(c < 1 for c in candidates):
+        raise ValueError(f"k adayları pozitif tam sayı olmalı: {list(candidates)}")
+    n_splits = min(folds, min(Counter(y_train).values()))
+    if n_splits < 2:
+        raise ValueError("CV için eğitim kümesinde her etiketten en az 2 örnek gerekli")
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    max_k = len(X_train) - len(X_train) // n_splits  # en küçük eğitim katının boyutu
+    scores: Dict[int, float] = {}
+    for k in sorted(set(candidates)):
+        if k > max_k:
+            continue
+        model = KNeighborsClassifier(n_neighbors=k)
+        scores[k] = float(cross_val_score(model, X_train, y_train, cv=cv, scoring="f1_macro").mean())
+    if not scores:
+        raise ValueError(f"Hiçbir k adayı eğitim katı boyutundan ({max_k}) küçük değil")
+    best = max(scores, key=lambda k: (scores[k], -k))
+    return best, scores
+
+
 def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size: float = 0.2,
-                       seed: int = 42) -> Tuple[object, dict]:
-    """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür."""
+                       seed: int = 42, k_candidates: Optional[Sequence[int]] = None) -> Tuple[object, dict]:
+    """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür.
+
+    `k_candidates` verilirse `k` yok sayılır ve komşu sayısı eğitim kümesinde
+    `select_k` ile seçilir; CV skorları metriklerde `cv_macro_f1` altında döner.
+    """
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
     from sklearn.model_selection import train_test_split
     from sklearn.neighbors import KNeighborsClassifier
@@ -61,6 +96,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=test_size, random_state=seed, stratify=y
     )
+    cv_scores = None
+    if k_candidates:
+        k, cv_scores = select_k(X_train, y_train, k_candidates, seed=seed)
     model = KNeighborsClassifier(n_neighbors=min(k, len(X_train)))
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
@@ -76,6 +114,8 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
         "confusion_matrix": confusion_matrix(y_test, y_pred, labels=labels).tolist(),
         "class_counts": {str(label): counts[label] for label in labels},
     }
+    if cv_scores is not None:
+        metrics["cv_macro_f1"] = {str(c): v for c, v in cv_scores.items()}
     return model, metrics
 
 
@@ -91,6 +131,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="El noktalarından parmak sayısı sınıflandırıcısı (k-NN)")
     parser.add_argument("--data", required=True, help="--record ile toplanan CSV dosyası")
     parser.add_argument("--k", type=int, default=5, help="k-NN komşu sayısı")
+    parser.add_argument("--cv-k", help="Virgülle ayrılmış k adayları (ör. 1,3,5,7); verilirse k "
+                                       "eğitim kümesinde çapraz doğrulama ile seçilir ve --k yok sayılır")
     parser.add_argument("--test-size", type=float, default=0.2, help="Test kümesi oranı (0-1)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model-out", help="Eğitilen modeli joblib ile kaydet")
@@ -101,8 +143,21 @@ def main(argv: Optional[List[str]] = None) -> None:
     if args.k < 1:
         parser.error("--k en az 1 olmalı")
 
+    k_candidates = None
+    if args.cv_k:
+        try:
+            k_candidates = [int(v) for v in args.cv_k.split(",") if v.strip()]
+        except ValueError:
+            parser.error("--cv-k virgülle ayrılmış tam sayılar olmalı (ör. 1,3,5)")
+        if not k_candidates or min(k_candidates) < 1:
+            parser.error("--cv-k adayları en az 1 olmalı")
+
     X, y = load_dataset(args.data)
-    model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed)
+    model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed,
+                                        k_candidates=k_candidates)
+    if "cv_macro_f1" in metrics:
+        scores = "  ".join(f"k={c}: {v:.4f}" for c, v in metrics["cv_macro_f1"].items())
+        print(f"CV macro F1 (eğitim kümesi): {scores}  -> seçilen k={metrics['k']}")
 
     print(f"Örnek: {len(y)}  (eğitim {metrics['n_train']}, test {metrics['n_test']})  sınıflar: {metrics['class_counts']}")
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
