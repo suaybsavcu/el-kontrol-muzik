@@ -16,6 +16,7 @@ from gesture import (  # noqa: E402
     NoktaKaydedici,
     ParmakSayisiFiltresi,
     durumu_guncelle,
+    model_ile_say,
     el_yonu,
     normalize_noktalar,
     parmaklari_say,
@@ -167,3 +168,51 @@ def test_kaydedici_writes_header_once_and_appends(tmp_path):
     assert satirlar[0] == CSV_BASLIK
     assert [r[0] for r in satirlar[1:]] == ["5", "0"]
     assert all(len(r) == 1 + OZELLIK_SAYISI for r in satirlar[1:])
+
+
+class _SabitModel:
+    """predict / predict_proba arayüzlü sahte sınıflandırıcı."""
+
+    classes_ = [0, 5]
+
+    def __init__(self, olasiliklar):
+        self.olasiliklar = olasiliklar
+        self.gelen = None
+
+    def predict(self, X):
+        self.gelen = X
+        return [self.classes_[max(range(2), key=self.olasiliklar.__getitem__)]]
+
+    def predict_proba(self, X):
+        self.gelen = X
+        return [self.olasiliklar]
+
+
+def test_model_ile_say_uses_normalized_features():
+    model = _SabitModel([0.2, 0.8])
+    pts = [SimpleNamespace(x=0.1 * (i % 5), y=0.05 * i) for i in range(21)]
+    assert model_ile_say(model, pts) == 5
+    assert model.gelen == [normalize_noktalar(pts)]
+
+
+def test_model_ile_say_returns_none_when_unsure():
+    pts = [SimpleNamespace(x=0.1 * (i % 5), y=0.05 * i) for i in range(21)]
+    assert model_ile_say(_SabitModel([0.55, 0.45]), pts, min_olasilik=0.7) is None
+    assert model_ile_say(_SabitModel([0.1, 0.9]), pts, min_olasilik=0.7) == 5
+
+
+def test_model_ile_say_rejects_bad_threshold():
+    pts = [SimpleNamespace(x=0.1 * (i % 5), y=0.05 * i) for i in range(21)]
+    with pytest.raises(ValueError):
+        model_ile_say(_SabitModel([0.5, 0.5]), pts, min_olasilik=1.5)
+
+
+def test_model_ile_say_with_real_knn():
+    knn_mod = pytest.importorskip("sklearn.neighbors")
+    acik = yonlu_el(acik_parmaklar=(8, 12, 16, 20), bas_parmak_acik=True)
+    yumruk = yonlu_el()
+    X = [normalize_noktalar(acik), normalize_noktalar(yumruk)] * 3
+    y = [5, 0] * 3
+    model = knn_mod.KNeighborsClassifier(n_neighbors=3).fit(X, y)
+    assert model_ile_say(model, acik) == 5
+    assert model_ile_say(model, yumruk, min_olasilik=0.9) == 0

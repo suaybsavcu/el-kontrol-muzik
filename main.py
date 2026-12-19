@@ -5,7 +5,7 @@ import cv2
 import mediapipe as mp  # El algılama için
 
 from gesture import (CalmaListesi, NoktaKaydedici, ParmakSayisiFiltresi, durumu_guncelle,
-                     parmaklari_say)
+                     model_ile_say, parmaklari_say)
 
 VARSAYILAN_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -19,7 +19,24 @@ def main() -> None:
                         help="Hareketin kabul edilmesi için art arda gereken kare sayısı")
     parser.add_argument("--record", default=None, metavar="CSV",
                         help="Kararlı parmak sayısını etiket alarak normalize el noktalarını bu CSV'ye ekle")
+    parser.add_argument("--model", default=None, metavar="JOBLIB",
+                        help="Kural yerine train_classifier.py ile eğitilen sınıflandırıcıyla say")
+    parser.add_argument("--min-proba", type=float, default=0.0,
+                        help="--model ile: en yüksek sınıf olasılığı bunun altındaysa kareyi atla (0-1)")
     args = parser.parse_args()
+    if args.model and args.record:
+        # Model tahminlerini etiket olarak kaydetmek modelin kendi hatalarını veri setine taşır.
+        parser.error("--record ve --model birlikte kullanılamaz (etiketler kural tabanlı sayımdan gelmeli)")
+    if not 0.0 <= args.min_proba <= 1.0:
+        parser.error("--min-proba 0 ile 1 arasında olmalı")
+    if args.min_proba > 0 and not args.model:
+        parser.error("--min-proba yalnızca --model ile kullanılır")
+    model = None
+    if args.model:
+        import joblib
+
+        model = joblib.load(args.model)
+        print(f"Sınıflandırıcı yüklendi: {args.model}")
     calma_listesi = CalmaListesi(args.url or [VARSAYILAN_URL])
     kaydedici = NoktaKaydedici(args.record) if args.record else None
 
@@ -62,23 +79,34 @@ def main() -> None:
             el = sonuc.multi_hand_landmarks[0]  # İlk eli al
             mp_drawing.draw_landmarks(goruntu, el, mp_hands.HAND_CONNECTIONS)
 
-            parmak_sayisi = parmaklari_say(el.landmark)
-            cv2.putText(goruntu, f'Parmak: {parmak_sayisi}', (10, 50),
-                        cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 255, 0), 3)
+            if model is not None:
+                parmak_sayisi = model_ile_say(model, el.landmark, args.min_proba)
+            else:
+                parmak_sayisi = parmaklari_say(el.landmark)
 
-            # Titreşimi önlemek için yalnızca art arda aynı kalan sayıya göre karar ver.
-            kararli_sayi = filtre.guncelle(parmak_sayisi)
-            if kaydedici is not None and kararli_sayi is not None and kararli_sayi == parmak_sayisi:
-                # Sadece filtreyle uyumlu (kararlı) kareleri kaydet: daha temiz etiketler.
-                kaydedici.kaydet(kararli_sayi, el.landmark)
-            if kararli_sayi is not None:
-                muzik_acik, aksiyon = durumu_guncelle(kararli_sayi, muzik_acik)
-                if aksiyon == "ac":
-                    link = calma_listesi.siradaki()
-                    print(f"5 PARMAK! Müzik Açılıyor... {link}")
-                    webbrowser.open(link)
-                elif aksiyon == "sifirla":
-                    print("YUMRUK! Durum sıfırlandı (tarayıcı sekmesini elle kapat)")
+            if parmak_sayisi is None:
+                # Model emin değil: bu karede karar verme, kararlılık sayacını baştan başlat.
+                cv2.putText(goruntu, 'Parmak: ?', (10, 50),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 165, 255), 3)
+                filtre.sifirla()
+            else:
+                kaynak = "model" if model is not None else "kural"
+                cv2.putText(goruntu, f'Parmak: {parmak_sayisi} ({kaynak})', (10, 50),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 0), 3)
+
+                # Titreşimi önlemek için yalnızca art arda aynı kalan sayıya göre karar ver.
+                kararli_sayi = filtre.guncelle(parmak_sayisi)
+                if kaydedici is not None and kararli_sayi is not None and kararli_sayi == parmak_sayisi:
+                    # Sadece filtreyle uyumlu (kararlı) kareleri kaydet: daha temiz etiketler.
+                    kaydedici.kaydet(kararli_sayi, el.landmark)
+                if kararli_sayi is not None:
+                    muzik_acik, aksiyon = durumu_guncelle(kararli_sayi, muzik_acik)
+                    if aksiyon == "ac":
+                        link = calma_listesi.siradaki()
+                        print(f"5 PARMAK! Müzik Açılıyor... {link}")
+                        webbrowser.open(link)
+                    elif aksiyon == "sifirla":
+                        print("YUMRUK! Durum sıfırlandı (tarayıcı sekmesini elle kapat)")
         else:
             filtre.sifirla()
 

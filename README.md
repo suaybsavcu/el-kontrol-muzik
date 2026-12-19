@@ -13,6 +13,7 @@ Mediapipe kütüphanesi ile el ve parmakları algılar ve belirli hareketlere g�
 - Sağ ve sol elde doğru parmak sayımı: baş parmağın açık olup olmadığı, elin yönüne (işaret ve serçe parmak köklerinin konumu) göre belirlenir
 - Veri toplama: `--record` ile normalize edilmiş el noktaları etiketli CSV olarak kaydedilir
 - Titreşim filtresi: hareket ancak art arda `--stable-frames` (varsayılan 5) kare boyunca aynı kalırsa uygulanır, tek karelik yanlış algılamalar müziği açmaz
+- Öğrenilmiş sayım: `--model` ile kural yerine `train_classifier.py`'nin eğittiği k-NN sınıflandırıcısı kullanılır; `--min-proba` ile model emin olmadığı kareler atlanır
 - OpenCV ve Mediapipe ile kolay kullanım
 
 ---
@@ -55,6 +56,15 @@ python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib
 python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı çapraz doğrulamayla seç
 ```
 
+Eğitilen modeli canlı kullanmak için:
+
+```bash
+python main.py --model model.joblib                  # parmak sayısını sınıflandırıcı tahmin eder
+python main.py --model model.joblib --min-proba 0.8  # en yüksek sınıf olasılığı < 0.8 ise kareyi atla
+```
+
+`--model` ile ekranda sayının yanında `(model)` yazar; model emin değilse `Parmak: ?` gösterilir ve titreşim filtresi sıfırlanır. `--record` ile `--model` birlikte kullanılamaz: etiketler modelin kendi tahminlerinden değil kural tabanlı sayımdan gelmelidir.
+
 Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k-NN eğitilir ve test kümesinde accuracy, macro F1 ve confusion matrix yazdırılır. Etiketler kural tabanlı sayımdan geldiği için bu skor modelin kuralı ne kadar iyi taklit ettiğini gösterir; gerçek doğruluk için elle kontrol edilmiş bir test kümesi gerekir.
 
 `--cv-k` verilirse komşu sayısı yalnızca eğitim kümesinde katmanlı k-katlı çapraz doğrulamayla (ortalama macro F1) seçilir; test kümesi seçime karışmadığı için raporlanan test skoru iyimser olmaz. Adayların CV skorları `--metrics-json` çıktısında `cv_macro_f1` altında yer alır.
@@ -63,7 +73,7 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 
 ```
 ├── main.py           # kamera döngüsü, mediapipe el algılama, tarayıcı
-├── gesture.py        # parmak sayma, titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
+├── gesture.py        # parmak sayma (kural ya da eğitilmiş model: model_ile_say), titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
 ├── train_classifier.py  # --record CSV'sinden k-NN eğitimi ve değerlendirmesi (accuracy, macro F1, confusion matrix)
 ├── tests/            # gesture.py ve train_classifier.py birim testleri (kamera gerekmez)
 └── requirements.txt

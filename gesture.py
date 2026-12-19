@@ -135,6 +135,28 @@ def normalize_noktalar(landmarks: Sequence) -> List[float]:
     return [round(v / olcek, 6) for xy in rel for v in xy]
 
 
+def model_ile_say(model, landmarks: Sequence, min_olasilik: float = 0.0) -> Optional[int]:
+    """Eğitilmiş sınıflandırıcıyla (train_classifier.py) parmak sayısını tahmin eder.
+
+    `model`, scikit-learn arayüzlü (`predict`, isteğe bağlı `predict_proba`) bir nesnedir;
+    girdi `normalize_noktalar` ile aynı 42 boyutlu özelliktir. `min_olasilik` > 0 ise ve
+    model en yüksek sınıf olasılığı bu eşiğin altındaysa `None` döner (emin değil);
+    çağıran bu kareyi karar vermeden atlamalıdır.
+    """
+    if not 0.0 <= min_olasilik <= 1.0:
+        raise ValueError(f"min_olasilik 0-1 arasında olmalı, verilen: {min_olasilik}")
+    ozellik = [normalize_noktalar(landmarks)]
+    if min_olasilik > 0:
+        if not hasattr(model, "predict_proba"):
+            raise ValueError("min_olasilik için modelin predict_proba metodu olmalı")
+        olasiliklar = list(model.predict_proba(ozellik)[0])
+        en_iyi = max(range(len(olasiliklar)), key=olasiliklar.__getitem__)
+        if olasiliklar[en_iyi] < min_olasilik:
+            return None
+        return int(model.classes_[en_iyi])
+    return int(model.predict(ozellik)[0])
+
+
 class NoktaKaydedici:
     """Etiketli el noktası örneklerini CSV'ye yazar (`etiket, x0, y0, ..., x20, y20`).
 
