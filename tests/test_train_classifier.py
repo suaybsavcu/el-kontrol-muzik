@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 pytest.importorskip("sklearn")
 
 from gesture import CSV_BASLIK, OZELLIK_SAYISI  # noqa: E402
-from train_classifier import format_confusion_matrix, load_dataset, main, select_k, train_and_evaluate  # noqa: E402
+from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset, main, select_k, train_and_evaluate  # noqa: E402
 
 
 def _write_clustered_csv(path, per_class=20, labels=(0, 2, 5), noise=0.02, seed=0):
@@ -125,3 +125,34 @@ def test_main_cv_k_writes_selected_k(tmp_path, capsys):
     metrics = json.loads(out.read_text(encoding="utf-8"))
     assert metrics["k"] in (1, 3) and "cv_macro_f1" in metrics
     assert "seçilen k=" in capsys.readouterr().out
+
+
+def test_per_class_metrics_match_confusion_matrix():
+    # Etiket 1'in iki test örneğinden biri 2 olarak tahmin edilecek şekilde sabit örnekler.
+    X = [[float(i)] for i in range(8)]
+    y = [1, 1, 1, 1, 2, 2, 2, 2]
+    _, m = train_and_evaluate(X, y, k=1, test_size=0.5, seed=0)
+    labels, cm = m["labels"], m["confusion_matrix"]
+    assert set(m["per_class"]) == {str(label) for label in labels}
+    for i, label in enumerate(labels):
+        pc = m["per_class"][str(label)]
+        tp = cm[i][i]
+        assert pc["support"] == sum(cm[i])
+        assert pc["recall"] == pytest.approx(tp / sum(cm[i]))
+        predicted = sum(row[i] for row in cm)
+        assert pc["precision"] == pytest.approx(tp / predicted if predicted else 0.0)
+
+
+def test_format_per_class_report():
+    text = format_per_class_report({"0": {"precision": 1.0, "recall": 0.5, "f1": 2 / 3, "support": 4}})
+    assert text.splitlines()[1].split() == ["0", "1.000", "0.500", "0.667", "4"]
+
+
+def test_cli_prints_and_saves_per_class(tmp_path, capsys):
+    data, metrics_path = tmp_path / "veri.csv", tmp_path / "m.json"
+    _write_clustered_csv(data)
+    main(["--data", str(data), "--k", "3", "--metrics-json", str(metrics_path)])
+    assert "precision" in capsys.readouterr().out
+    per_class = json.loads(metrics_path.read_text(encoding="utf-8"))["per_class"]
+    assert set(per_class) == {"0", "2", "5"}
+    assert all(v["f1"] == pytest.approx(1.0) for v in per_class.values())

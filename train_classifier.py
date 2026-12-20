@@ -8,8 +8,8 @@ Kullanım:
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
-olarak eğitim / test diye ayrılır; test kümesinde accuracy, macro F1 ve confusion
-matrix raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümesinde katmanlı
+olarak eğitim / test diye ayrılır; test kümesinde accuracy, macro F1, confusion
+matrix ve sınıf bazında precision / recall / F1 raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümesinde katmanlı
 çapraz doğrulama (macro F1) ile seçilir; test kümesi seçimde hiç kullanılmaz.
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
@@ -82,7 +82,7 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     `k_candidates` verilirse `k` yok sayılır ve komşu sayısı eğitim kümesinde
     `select_k` ile seçilir; CV skorları metriklerde `cv_macro_f1` altında döner.
     """
-    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
     from sklearn.model_selection import train_test_split
     from sklearn.neighbors import KNeighborsClassifier
 
@@ -104,6 +104,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     y_pred = model.predict(X_test)
 
     labels = sorted(counts)
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y_test, y_pred, labels=labels, zero_division=0
+    )
     metrics = {
         "n_train": len(X_train),
         "n_test": len(X_test),
@@ -113,6 +116,10 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
         "macro_f1": float(f1_score(y_test, y_pred, labels=labels, average="macro", zero_division=0)),
         "confusion_matrix": confusion_matrix(y_test, y_pred, labels=labels).tolist(),
         "class_counts": {str(label): counts[label] for label in labels},
+        "per_class": {
+            str(label): {"precision": float(p), "recall": float(r), "f1": float(f), "support": int(n)}
+            for label, p, r, f, n in zip(labels, precision, recall, f1, support)
+        },
     }
     if cv_scores is not None:
         metrics["cv_macro_f1"] = {str(c): v for c, v in cv_scores.items()}
@@ -124,6 +131,14 @@ def format_confusion_matrix(cm: List[List[int]], labels: List[int]) -> str:
     lines = ["gerçek\\tahmin " + "".join(f"{label:>5}" for label in labels)]
     for label, row in zip(labels, cm):
         lines.append(f"{label:>13} " + "".join(f"{v:>5}" for v in row))
+    return "\n".join(lines)
+
+
+def format_per_class_report(per_class: Dict[str, Dict[str, float]]) -> str:
+    """Test kümesindeki her etiket için precision / recall / F1 / destek (örnek sayısı) tablosu."""
+    lines = [f"{'etiket':>6} {'precision':>9} {'recall':>7} {'f1':>6} {'destek':>6}"]
+    for label, m in per_class.items():
+        lines.append(f"{label:>6} {m['precision']:>9.3f} {m['recall']:>7.3f} {m['f1']:>6.3f} {int(m['support']):>6}")
     return "\n".join(lines)
 
 
@@ -161,6 +176,7 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     print(f"Örnek: {len(y)}  (eğitim {metrics['n_train']}, test {metrics['n_test']})  sınıflar: {metrics['class_counts']}")
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
+    print(format_per_class_report(metrics["per_class"]))
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}  (k={metrics['k']})")
 
     if args.model_out:
