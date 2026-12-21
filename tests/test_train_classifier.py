@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 pytest.importorskip("sklearn")
 
 from gesture import CSV_BASLIK, OZELLIK_SAYISI  # noqa: E402
-from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset, main, select_k, train_and_evaluate  # noqa: E402
+from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset, main, segment_groups, select_k, train_and_evaluate  # noqa: E402
 
 
 def _write_clustered_csv(path, per_class=20, labels=(0, 2, 5), noise=0.02, seed=0):
@@ -156,3 +156,81 @@ def test_cli_prints_and_saves_per_class(tmp_path, capsys):
     per_class = json.loads(metrics_path.read_text(encoding="utf-8"))["per_class"]
     assert set(per_class) == {"0", "2", "5"}
     assert all(v["f1"] == pytest.approx(1.0) for v in per_class.values())
+
+
+def _segmented_data(rounds=5, frames=6, labels=(0, 2, 5), noise=0.02, seed=0):
+    """Gerçek kayda benzer veri: her turda her etiket için `frames` ardışık kare (bir bölüm)."""
+    rng = random.Random(seed)
+    X, y = [], []
+    for r in range(rounds):
+        for label in labels:
+            center = [((i * 7 + label * 13) % 11) / 10 - 0.5 + rng.gauss(0, 0.05) for i in range(OZELLIK_SAYISI)]
+            for _ in range(frames):
+                X.append([c + rng.gauss(0, noise) for c in center])
+                y.append(label)
+    return X, y
+
+
+def test_segment_groups_numbers_consecutive_runs():
+    assert segment_groups([0, 0, 5, 5, 0, 2]) == [0, 0, 1, 1, 2, 3]
+    assert segment_groups([]) == []
+
+
+def test_group_split_keeps_each_segment_on_one_side(monkeypatch):
+    X, y = _segmented_data()
+    captured = {}
+    from sklearn.neighbors import KNeighborsClassifier
+
+    original = KNeighborsClassifier.fit
+
+    def spy_fit(self, X_train, y_train):
+        captured["train"] = {tuple(row) for row in X_train}
+        return original(self, X_train, y_train)
+
+    monkeypatch.setattr(KNeighborsClassifier, "fit", spy_fit)
+    _, metrics = train_and_evaluate(X, y, k=3, test_size=0.2, group_split=True)
+
+    groups = segment_groups(y)
+    for g in set(groups):
+        sides = {tuple(X[i]) in captured["train"] for i in range(len(X)) if groups[i] == g}
+        assert len(sides) == 1, f"bölüm {g} eğitim ve teste bölünmüş"
+    assert metrics["split"] == "group"
+    assert metrics["n_groups"] == 15
+    assert metrics["n_train"] + metrics["n_test"] == len(y)
+    assert metrics["n_test"] % 6 == 0  # yalnızca tam bölümler teste gider
+
+
+def test_group_split_requires_two_segments_per_label():
+    X, y = _segmented_data(rounds=1)
+    with pytest.raises(ValueError, match="kayıt bölümü"):
+        train_and_evaluate(X, y, group_split=True)
+
+
+def test_group_split_with_cv_selects_k_on_groups():
+    X, y = _segmented_data(rounds=6)
+    _, metrics = train_and_evaluate(X, y, test_size=0.2, group_split=True, k_candidates=[1, 3, 5])
+    assert set(metrics["cv_macro_f1"]) == {"1", "3", "5"}
+    assert metrics["k"] in (1, 3, 5)
+
+
+def test_random_split_is_default_and_reported(tmp_path):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=10)
+    X, y = load_dataset(str(path))
+    _, metrics = train_and_evaluate(X, y, k=3)
+    assert metrics["split"] == "random"
+    assert "n_groups" not in metrics
+
+
+def test_cli_group_split(tmp_path, capsys):
+    X, y = _segmented_data()
+    path = tmp_path / "veri.csv"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(CSV_BASLIK)
+        for label, row in zip(y, X):
+            w.writerow([label] + row)
+    out = tmp_path / "m.json"
+    main(["--data", str(path), "--group-split", "--k", "3", "--metrics-json", str(out)])
+    assert "gruplu ayrım, 15 kayıt bölümü" in capsys.readouterr().out
+    assert json.loads(out.read_text(encoding="utf-8"))["split"] == "group"

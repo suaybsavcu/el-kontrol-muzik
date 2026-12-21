@@ -54,6 +54,7 @@ python main.py --record veri/el_noktalari.csv              # el noktalarını et
 python train_classifier.py --data veri/el_noktalari.csv --k 5 --test-size 0.2
 python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --metrics-json metrics.json
 python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı çapraz doğrulamayla seç
+python train_classifier.py --data veri/el_noktalari.csv --group-split    # kayıt bölümlerini bölmeden ayır
 ```
 
 Eğitilen modeli canlı kullanmak için:
@@ -68,6 +69,8 @@ python main.py --model model.joblib --min-proba 0.8  # en yüksek sınıf olası
 Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k-NN eğitilir ve test kümesinde accuracy, macro F1, confusion matrix ve sınıf bazında precision / recall / F1 / destek tablosu yazdırılır (`--metrics-json` çıktısında `per_class` altında). Hangi parmak sayısının en çok karıştığını macro F1'den çok bu tablo gösterir. Etiketler kural tabanlı sayımdan geldiği için bu skor modelin kuralı ne kadar iyi taklit ettiğini gösterir; gerçek doğruluk için elle kontrol edilmiş bir test kümesi gerekir.
 
 `--cv-k` verilirse komşu sayısı yalnızca eğitim kümesinde katmanlı k-katlı çapraz doğrulamayla (ortalama macro F1) seçilir; test kümesi seçime karışmadığı için raporlanan test skoru iyimser olmaz. Adayların CV skorları `--metrics-json` çıktısında `cv_macro_f1` altında yer alır.
+
+`--record` art arda gelen, birbirine çok benzeyen kareleri kaydeder; rastgele ayrımda bir karenin neredeyse aynısı eğitimde kaldığı için test skoru iyimser çıkar. `--group-split` verilirse CSV'deki aynı etiketli ardışık satırlar tek bir kayıt bölümü sayılır ve her bölüm ya tamamen eğitimde ya tamamen testte kalır (`StratifiedGroupKFold`; `--cv-k` katları da bölümlere göre oluşur). Bunun için her parmak sayısını en az iki ayrı seferde kaydedin. `--metrics-json` çıktısında `split` (`random` / `group`) ve gruplu ayrımda `n_groups` yer alır. İki ayrımın skorları arasındaki fark, rastgele ayrımın ne kadar iyimser olduğunu gösterir.
 
 ## Proje Yapısı
 

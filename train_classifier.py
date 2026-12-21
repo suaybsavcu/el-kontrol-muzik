@@ -5,12 +5,18 @@ Kullanım:
     python train_classifier.py --data veri/el_noktalari.csv --k 5 --test-size 0.2
     python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib
     python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı CV ile seç
+    python train_classifier.py --data veri/el_noktalari.csv --group-split      # kayıt bölümlerine göre ayır
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
 olarak eğitim / test diye ayrılır; test kümesinde accuracy, macro F1, confusion
 matrix ve sınıf bazında precision / recall / F1 raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümesinde katmanlı
 çapraz doğrulama (macro F1) ile seçilir; test kümesi seçimde hiç kullanılmaz.
+
+`--record` art arda gelen, neredeyse aynı kareleri kaydeder. Rastgele ayrımda bir
+karenin komşusu eğitimde, kendisi testte olur ve skor iyimser çıkar (sızıntı).
+`--group-split` ile CSV'deki aynı etiketli ardışık satırlar tek bir "kayıt bölümü"
+sayılır ve bir bölüm ya tamamen eğitimde ya tamamen testte kalır (CV katları da öyle).
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
 "model kuralı ne kadar iyi taklit ediyor" sorusunun cevabıdır. Gerçek doğruluk için
@@ -46,29 +52,61 @@ def load_dataset(path: str) -> Tuple[List[List[float]], List[int]]:
     return X, y
 
 
+def segment_groups(y: Sequence[int]) -> List[int]:
+    """Aynı etiketli ardışık satırlara aynı grup numarasını verir: [0,0,5,5,0] -> [0,0,1,1,2].
+
+    `--record` satırları zaman sırasıyla eklediği için her grup, bir hareketin
+    kesintisiz kaydedildiği bölümdür; bölüm içindeki kareler birbirine çok benzer.
+    """
+    groups: List[int] = []
+    for i, label in enumerate(y):
+        if i == 0:
+            groups.append(0)
+        else:
+            groups.append(groups[-1] + (label != y[i - 1]))
+    return groups
+
+
+def _segments_per_label(y: Sequence[int], groups: Sequence[int]) -> Dict[int, int]:
+    seen: Dict[int, set] = {}
+    for label, g in zip(y, groups):
+        seen.setdefault(label, set()).add(g)
+    return {label: len(gs) for label, gs in seen.items()}
+
+
 def select_k(X_train: List[List[float]], y_train: List[int], candidates: Sequence[int],
-             folds: int = 5, seed: int = 42) -> Tuple[int, Dict[int, float]]:
+             folds: int = 5, seed: int = 42,
+             groups: Optional[Sequence[int]] = None) -> Tuple[int, Dict[int, float]]:
     """Eğitim kümesinde katmanlı k-katlı CV ile en iyi k-NN komşu sayısını seçer.
 
     Skor: CV katlarının ortalama macro F1'i. Eşitlikte küçük k seçilir (daha basit model).
-    Kat sayısı en küçük sınıfın örnek sayısıyla sınırlanır. Döndürür: (en iyi k, {k: skor}).
+    Kat sayısı en küçük sınıfın örnek sayısıyla sınırlanır. `groups` verilirse
+    `StratifiedGroupKFold` kullanılır (bir kayıt bölümü tek bir katta kalır) ve kat
+    sayısı en az bölümlü sınıfın bölüm sayısıyla sınırlanır. Döndürür: (en iyi k, {k: skor}).
     """
-    from sklearn.model_selection import StratifiedKFold, cross_val_score
+    from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, cross_val_score
     from sklearn.neighbors import KNeighborsClassifier
 
     if not candidates or any(c < 1 for c in candidates):
         raise ValueError(f"k adayları pozitif tam sayı olmalı: {list(candidates)}")
-    n_splits = min(folds, min(Counter(y_train).values()))
-    if n_splits < 2:
-        raise ValueError("CV için eğitim kümesinde her etiketten en az 2 örnek gerekli")
-    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    if groups is None:
+        n_splits = min(folds, min(Counter(y_train).values()))
+        if n_splits < 2:
+            raise ValueError("CV için eğitim kümesinde her etiketten en az 2 örnek gerekli")
+        cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    else:
+        n_splits = min(folds, min(_segments_per_label(y_train, groups).values()))
+        if n_splits < 2:
+            raise ValueError("Gruplu CV için eğitim kümesinde her etiketten en az 2 kayıt bölümü gerekli")
+        cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
     max_k = len(X_train) - len(X_train) // n_splits  # en küçük eğitim katının boyutu
     scores: Dict[int, float] = {}
     for k in sorted(set(candidates)):
         if k > max_k:
             continue
         model = KNeighborsClassifier(n_neighbors=k)
-        scores[k] = float(cross_val_score(model, X_train, y_train, cv=cv, scoring="f1_macro").mean())
+        scores[k] = float(cross_val_score(model, X_train, y_train, cv=cv, scoring="f1_macro",
+                                          groups=groups).mean())
     if not scores:
         raise ValueError(f"Hiçbir k adayı eğitim katı boyutundan ({max_k}) küçük değil")
     best = max(scores, key=lambda k: (scores[k], -k))
@@ -76,14 +114,19 @@ def select_k(X_train: List[List[float]], y_train: List[int], candidates: Sequenc
 
 
 def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size: float = 0.2,
-                       seed: int = 42, k_candidates: Optional[Sequence[int]] = None) -> Tuple[object, dict]:
+                       seed: int = 42, k_candidates: Optional[Sequence[int]] = None,
+                       group_split: bool = False) -> Tuple[object, dict]:
     """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür.
+
+    `group_split=True` ise satırlar `segment_groups` ile kayıt bölümlerine ayrılır ve
+    eğitim / test ayrımı `StratifiedGroupKFold`'un ilk katıyla yapılır (test oranı
+    yaklaşık `test_size`); ardışık benzer kareler iki kümeye bölünmez.
 
     `k_candidates` verilirse `k` yok sayılır ve komşu sayısı eğitim kümesinde
     `select_k` ile seçilir; CV skorları metriklerde `cv_macro_f1` altında döner.
     """
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
-    from sklearn.model_selection import train_test_split
+    from sklearn.model_selection import StratifiedGroupKFold, train_test_split
     from sklearn.neighbors import KNeighborsClassifier
 
     counts = Counter(y)
@@ -93,12 +136,29 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     if rare:
         raise ValueError(f"Katmanlı ayrım için her etiketten en az 2 örnek gerekli; az olanlar: {rare}")
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=test_size, random_state=seed, stratify=y
-    )
+    groups_train = None
+    if group_split:
+        groups = segment_groups(y)
+        few = sorted(label for label, n in _segments_per_label(y, groups).items() if n < 2)
+        if few:
+            raise ValueError(f"--group-split için her etiketten en az 2 kayıt bölümü gerekli; az olanlar: {few}")
+        n_splits = max(2, round(1 / test_size))
+        splitter = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+        train_idx, test_idx = next(splitter.split(X, y, groups))
+        X_train, X_test = [X[i] for i in train_idx], [X[i] for i in test_idx]
+        y_train, y_test = [y[i] for i in train_idx], [y[i] for i in test_idx]
+        groups_train = [groups[i] for i in train_idx]
+        missing = sorted(set(counts) - set(y_train))
+        if missing:
+            raise ValueError(f"Gruplu ayrımda bu etiketler eğitim kümesine düşmedi: {missing}; "
+                             "daha fazla kayıt bölümü toplayın ya da --seed değiştirin")
+    else:
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=test_size, random_state=seed, stratify=y
+        )
     cv_scores = None
     if k_candidates:
-        k, cv_scores = select_k(X_train, y_train, k_candidates, seed=seed)
+        k, cv_scores = select_k(X_train, y_train, k_candidates, seed=seed, groups=groups_train)
     model = KNeighborsClassifier(n_neighbors=min(k, len(X_train)))
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
@@ -111,6 +171,7 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
         "n_train": len(X_train),
         "n_test": len(X_test),
         "k": model.n_neighbors,
+        "split": "group" if group_split else "random",
         "labels": labels,
         "accuracy": float(accuracy_score(y_test, y_pred)),
         "macro_f1": float(f1_score(y_test, y_pred, labels=labels, average="macro", zero_division=0)),
@@ -121,6 +182,8 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
             for label, p, r, f, n in zip(labels, precision, recall, f1, support)
         },
     }
+    if group_split:
+        metrics["n_groups"] = len(set(segment_groups(y)))
     if cv_scores is not None:
         metrics["cv_macro_f1"] = {str(c): v for c, v in cv_scores.items()}
     return model, metrics
@@ -149,6 +212,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--cv-k", help="Virgülle ayrılmış k adayları (ör. 1,3,5,7); verilirse k "
                                        "eğitim kümesinde çapraz doğrulama ile seçilir ve --k yok sayılır")
     parser.add_argument("--test-size", type=float, default=0.2, help="Test kümesi oranı (0-1)")
+    parser.add_argument("--group-split", action="store_true",
+                        help="Aynı etiketli ardışık satırları (kayıt bölümü) bölmeden ayır; "
+                             "ardışık benzer karelerin test skorunu şişirmesini önler")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model-out", help="Eğitilen modeli joblib ile kaydet")
     parser.add_argument("--metrics-json", help="Metrikleri JSON olarak kaydet")
@@ -169,12 +235,14 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     X, y = load_dataset(args.data)
     model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed,
-                                        k_candidates=k_candidates)
+                                        k_candidates=k_candidates, group_split=args.group_split)
     if "cv_macro_f1" in metrics:
         scores = "  ".join(f"k={c}: {v:.4f}" for c, v in metrics["cv_macro_f1"].items())
         print(f"CV macro F1 (eğitim kümesi): {scores}  -> seçilen k={metrics['k']}")
 
-    print(f"Örnek: {len(y)}  (eğitim {metrics['n_train']}, test {metrics['n_test']})  sınıflar: {metrics['class_counts']}")
+    split = (f"gruplu ayrım, {metrics['n_groups']} kayıt bölümü" if args.group_split else "rastgele ayrım")
+    print(f"Örnek: {len(y)}  (eğitim {metrics['n_train']}, test {metrics['n_test']}; {split})  "
+          f"sınıflar: {metrics['class_counts']}")
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
     print(format_per_class_report(metrics["per_class"]))
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}  (k={metrics['k']})")
