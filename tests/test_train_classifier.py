@@ -234,3 +234,27 @@ def test_cli_group_split(tmp_path, capsys):
     main(["--data", str(path), "--group-split", "--k", "3", "--metrics-json", str(out)])
     assert "gruplu ayrım, 15 kayıt bölümü" in capsys.readouterr().out
     assert json.loads(out.read_text(encoding="utf-8"))["split"] == "group"
+
+
+def test_baseline_predicts_majority_label_of_train_split():
+    # 30 örnek "0", 10 örnek "5": baseline hep 0 der -> accuracy ~0.75, macro F1 düşük.
+    X, y = [], []
+    rng = random.Random(1)
+    for label, n in ((0, 30), (5, 10)):
+        center = 0.0 if label == 0 else 0.8
+        for _ in range(n):
+            X.append([center + rng.gauss(0, 0.02) for _ in range(OZELLIK_SAYISI)])
+            y.append(label)
+    _, metrics = train_and_evaluate(X, y, k=3, test_size=0.25, seed=0)
+    base = metrics["baseline"]
+    assert base["strategy"] == "most_frequent"
+    assert base["accuracy"] == pytest.approx(0.8)  # stratified test: 8 tane 0, 2 tane 5
+    assert base["macro_f1"] < 0.5
+    assert metrics["macro_f1"] > base["macro_f1"]
+
+
+def test_cli_prints_baseline(tmp_path, capsys):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=10)
+    main(["--data", str(path), "--k", "3"])
+    assert "baseline (en sık etiket)" in capsys.readouterr().out

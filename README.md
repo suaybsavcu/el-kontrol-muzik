@@ -66,7 +66,7 @@ python main.py --model model.joblib --min-proba 0.8  # en yüksek sınıf olası
 
 `--model` ile ekranda sayının yanında `(model)` yazar; model emin değilse `Parmak: ?` gösterilir ve titreşim filtresi sıfırlanır. `--record` ile `--model` birlikte kullanılamaz: etiketler modelin kendi tahminlerinden değil kural tabanlı sayımdan gelmelidir.
 
-Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k-NN eğitilir ve test kümesinde accuracy, macro F1, confusion matrix ve sınıf bazında precision / recall / F1 / destek tablosu yazdırılır (`--metrics-json` çıktısında `per_class` altında). Hangi parmak sayısının en çok karıştığını macro F1'den çok bu tablo gösterir. Etiketler kural tabanlı sayımdan geldiği için bu skor modelin kuralı ne kadar iyi taklit ettiğini gösterir; gerçek doğruluk için elle kontrol edilmiş bir test kümesi gerekir.
+Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k-NN eğitilir ve test kümesinde accuracy, macro F1, confusion matrix ve sınıf bazında precision / recall / F1 / destek tablosu yazdırılır (`--metrics-json` çıktısında `per_class` altında). Hangi parmak sayısının en çok karıştığını macro F1'den çok bu tablo gösterir. Karşılaştırma için aynı ayrımda her zaman eğitim kümesinin en sık etiketini tahmin eden bir baseline'ın accuracy / macro F1 değeri de yazdırılır (`--metrics-json` çıktısında `baseline`); k-NN bunu belirgin şekilde geçmiyorsa model bir şey öğrenmemiştir, özellikle bir parmak sayısı veride baskınsa accuracy tek başına yanıltır. Etiketler kural tabanlı sayımdan geldiği için bu skor modelin kuralı ne kadar iyi taklit ettiğini gösterir; gerçek doğruluk için elle kontrol edilmiş bir test kümesi gerekir.
 
 `--cv-k` verilirse komşu sayısı yalnızca eğitim kümesinde katmanlı k-katlı çapraz doğrulamayla (ortalama macro F1) seçilir; test kümesi seçime karışmadığı için raporlanan test skoru iyimser olmaz. Adayların CV skorları `--metrics-json` çıktısında `cv_macro_f1` altında yer alır.
 
@@ -77,7 +77,7 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 ```
 ├── main.py           # kamera döngüsü, mediapipe el algılama, tarayıcı
 ├── gesture.py        # parmak sayma (kural ya da eğitilmiş model: model_ile_say), titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
-├── train_classifier.py  # --record CSV'sinden k-NN eğitimi ve değerlendirmesi (accuracy, macro F1, confusion matrix, sınıf bazında P/R/F1)
+├── train_classifier.py  # --record CSV'sinden k-NN eğitimi ve değerlendirmesi (accuracy, macro F1, confusion matrix, sınıf bazında P/R/F1, baseline)
 ├── tests/            # gesture.py ve train_classifier.py birim testleri (kamera gerekmez)
 └── requirements.txt
 ```

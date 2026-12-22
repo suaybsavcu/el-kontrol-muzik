@@ -10,7 +10,8 @@ Kullanım:
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
 olarak eğitim / test diye ayrılır; test kümesinde accuracy, macro F1, confusion
-matrix ve sınıf bazında precision / recall / F1 raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümesinde katmanlı
+matrix, sınıf bazında precision / recall / F1 ve karşılaştırma için en sık etiketi
+tahmin eden baseline raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümesinde katmanlı
 çapraz doğrulama (macro F1) ile seçilir; test kümesi seçimde hiç kullanılmaz.
 
 `--record` art arda gelen, neredeyse aynı kareleri kaydeder. Rastgele ayrımda bir
@@ -124,7 +125,13 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
 
     `k_candidates` verilirse `k` yok sayılır ve komşu sayısı eğitim kümesinde
     `select_k` ile seçilir; CV skorları metriklerde `cv_macro_f1` altında döner.
+
+    Metriklerdeki `baseline`, aynı ayrımda eğitim kümesinin en sık etiketini her
+    zaman tahmin eden modelin accuracy / macro F1 değeridir. k-NN skoru bunu
+    belirgin şekilde geçmiyorsa model gerçekten bir şey öğrenmemiştir (özellikle
+    dengesiz veride accuracy tek başına yanıltıcıdır).
     """
+    from sklearn.dummy import DummyClassifier
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
     from sklearn.model_selection import StratifiedGroupKFold, train_test_split
     from sklearn.neighbors import KNeighborsClassifier
@@ -162,6 +169,7 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     model = KNeighborsClassifier(n_neighbors=min(k, len(X_train)))
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
+    baseline_pred = DummyClassifier(strategy="most_frequent").fit(X_train, y_train).predict(X_test)
 
     labels = sorted(counts)
     precision, recall, f1, support = precision_recall_fscore_support(
@@ -175,6 +183,11 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
         "labels": labels,
         "accuracy": float(accuracy_score(y_test, y_pred)),
         "macro_f1": float(f1_score(y_test, y_pred, labels=labels, average="macro", zero_division=0)),
+        "baseline": {
+            "strategy": "most_frequent",
+            "accuracy": float(accuracy_score(y_test, baseline_pred)),
+            "macro_f1": float(f1_score(y_test, baseline_pred, labels=labels, average="macro", zero_division=0)),
+        },
         "confusion_matrix": confusion_matrix(y_test, y_pred, labels=labels).tolist(),
         "class_counts": {str(label): counts[label] for label in labels},
         "per_class": {
@@ -246,6 +259,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
     print(format_per_class_report(metrics["per_class"]))
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}  (k={metrics['k']})")
+    base = metrics["baseline"]
+    print(f"baseline (en sık etiket): accuracy: {base['accuracy']:.4f}  macro_f1: {base['macro_f1']:.4f}")
 
     if args.model_out:
         import joblib
