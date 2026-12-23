@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 pytest.importorskip("sklearn")
 
 from gesture import CSV_BASLIK, OZELLIK_SAYISI  # noqa: E402
-from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset, main, segment_groups, select_k, train_and_evaluate  # noqa: E402
+from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset, main, refit_on_all, segment_groups, select_k, train_and_evaluate  # noqa: E402
 
 
 def _write_clustered_csv(path, per_class=20, labels=(0, 2, 5), noise=0.02, seed=0):
@@ -258,3 +258,37 @@ def test_cli_prints_baseline(tmp_path, capsys):
     _write_clustered_csv(path, per_class=10)
     main(["--data", str(path), "--k", "3"])
     assert "baseline (en sık etiket)" in capsys.readouterr().out
+
+
+def test_refit_on_all_uses_every_sample_and_caps_k():
+    X = [[0.0, 0.0], [0.1, 0.0], [1.0, 1.0], [0.9, 1.0]]
+    y = [0, 0, 5, 5]
+    model = refit_on_all(X, y, k=1)
+    assert model.n_samples_fit_ == 4
+    assert list(model.predict([[0.05, 0.0], [0.95, 1.0]])) == [0, 5]
+    assert refit_on_all(X, y, k=10).n_neighbors == 4
+    with pytest.raises(ValueError):
+        refit_on_all([], [], k=1)
+
+
+def test_cli_refit_full_saves_model_trained_on_all_rows(tmp_path, capsys):
+    joblib = pytest.importorskip("joblib")
+    data = tmp_path / "veri.csv"
+    _write_clustered_csv(data, per_class=10)
+    model_path = tmp_path / "model.joblib"
+    metrics_path = tmp_path / "m.json"
+    main(["--data", str(data), "--model-out", str(model_path), "--metrics-json", str(metrics_path),
+          "--refit-full"])
+    model = joblib.load(model_path)
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    assert model.n_samples_fit_ == 30
+    assert metrics["n_train"] < 30 and metrics["refit_full"] is True
+    assert model.n_neighbors == metrics["k"]
+    assert "yeniden eğitildi" in capsys.readouterr().out
+
+
+def test_cli_refit_full_requires_model_out(tmp_path):
+    data = tmp_path / "veri.csv"
+    _write_clustered_csv(data, per_class=5)
+    with pytest.raises(SystemExit):
+        main(["--data", str(data), "--refit-full"])

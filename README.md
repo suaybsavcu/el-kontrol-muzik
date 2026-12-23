@@ -55,6 +55,7 @@ python train_classifier.py --data veri/el_noktalari.csv --k 5 --test-size 0.2
 python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --metrics-json metrics.json
 python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı çapraz doğrulamayla seç
 python train_classifier.py --data veri/el_noktalari.csv --group-split    # kayıt bölümlerini bölmeden ayır
+python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full  # kaydetmeden önce tüm veride yeniden eğit
 ```
 
 Eğitilen modeli canlı kullanmak için:
@@ -71,6 +72,8 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 `--cv-k` verilirse komşu sayısı yalnızca eğitim kümesinde katmanlı k-katlı çapraz doğrulamayla (ortalama macro F1) seçilir; test kümesi seçime karışmadığı için raporlanan test skoru iyimser olmaz. Adayların CV skorları `--metrics-json` çıktısında `cv_macro_f1` altında yer alır.
 
 `--record` art arda gelen, birbirine çok benzeyen kareleri kaydeder; rastgele ayrımda bir karenin neredeyse aynısı eğitimde kaldığı için test skoru iyimser çıkar. `--group-split` verilirse CSV'deki aynı etiketli ardışık satırlar tek bir kayıt bölümü sayılır ve her bölüm ya tamamen eğitimde ya tamamen testte kalır (`StratifiedGroupKFold`; `--cv-k` katları da bölümlere göre oluşur). Bunun için her parmak sayısını en az iki ayrı seferde kaydedin. `--metrics-json` çıktısında `split` (`random` / `group`) ve gruplu ayrımda `n_groups` yer alır. İki ayrımın skorları arasındaki fark, rastgele ayrımın ne kadar iyimser olduğunu gösterir.
+
+`--refit-full` (yalnızca `--model-out` ile) değerlendirmeden sonra modeli seçilen k ile tüm veride (eğitim + test) yeniden eğitip öyle kaydeder; canlı kullanılan model ayrılan test örneklerini de görür. Yazdırılan skorlar yine eğitim kümesiyle eğitilen modelin ayrı test kümesindeki skorudur; yeniden eğitilen modelin skoru ayrıca ölçülmez. `--metrics-json` çıktısında `refit_full` alanı bunu belirtir.
 
 ## Proje Yapısı
 

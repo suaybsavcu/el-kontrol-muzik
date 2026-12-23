@@ -6,6 +6,7 @@ Kullanım:
     python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib
     python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı CV ile seç
     python train_classifier.py --data veri/el_noktalari.csv --group-split      # kayıt bölümlerine göre ayır
+    python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
@@ -202,6 +203,23 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     return model, metrics
 
 
+def refit_on_all(X: List[List[float]], y: List[int], k: int) -> object:
+    """Değerlendirmede seçilen k ile k-NN'i TÜM veride (eğitim + test) yeniden eğitir.
+
+    Test skoru ayrı tutulan küme üzerinde zaten ölçüldü; canlı kullanılacak modelin
+    test örneklerini de görmesi, özellikle az veride, daha fazla komşu demek. Bu
+    modelin skoru ölçülmemiştir: raporlanan metrikler eğitim kümesiyle eğitilen
+    modele aittir.
+    """
+    from sklearn.neighbors import KNeighborsClassifier
+
+    if len(X) != len(y) or not X:
+        raise ValueError("X ve y aynı uzunlukta ve boş olmayan listeler olmalı")
+    if k < 1:
+        raise ValueError(f"k en az 1 olmalı: {k}")
+    return KNeighborsClassifier(n_neighbors=min(k, len(X))).fit(X, y)
+
+
 def format_confusion_matrix(cm: List[List[int]], labels: List[int]) -> str:
     """Satır = gerçek etiket, sütun = tahmin."""
     lines = ["gerçek\\tahmin " + "".join(f"{label:>5}" for label in labels)]
@@ -231,11 +249,16 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model-out", help="Eğitilen modeli joblib ile kaydet")
     parser.add_argument("--metrics-json", help="Metrikleri JSON olarak kaydet")
+    parser.add_argument("--refit-full", action="store_true",
+                        help="--model-out ile: değerlendirmeden sonra modeli seçilen k ile tüm veride "
+                             "yeniden eğitip öyle kaydet (raporlanan skor ayrı test kümesinden gelir)")
     args = parser.parse_args(argv)
     if not 0 < args.test_size < 1:
         parser.error("--test-size 0 ile 1 arasında olmalı")
     if args.k < 1:
         parser.error("--k en az 1 olmalı")
+    if args.refit_full and not args.model_out:
+        parser.error("--refit-full yalnızca --model-out ile kullanılır")
 
     k_candidates = None
     if args.cv_k:
@@ -262,9 +285,13 @@ def main(argv: Optional[List[str]] = None) -> None:
     base = metrics["baseline"]
     print(f"baseline (en sık etiket): accuracy: {base['accuracy']:.4f}  macro_f1: {base['macro_f1']:.4f}")
 
+    metrics["refit_full"] = bool(args.refit_full)
     if args.model_out:
         import joblib
 
+        if args.refit_full:
+            model = refit_on_all(X, y, metrics["k"])
+            print(f"Model tüm veride ({len(y)} örnek, k={model.n_neighbors}) yeniden eğitildi")
         joblib.dump(model, args.model_out)
         print(f"Model kaydedildi: {args.model_out}")
     if args.metrics_json:
