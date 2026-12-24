@@ -7,6 +7,7 @@ Kullanım:
     python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'yı CV ile seç
     python train_classifier.py --data veri/el_noktalari.csv --group-split      # kayıt bölümlerine göre ayır
     python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full
+    python train_classifier.py --data veri/el_noktalari.csv --proba-sweep 0.6,0.8,1.0  # --min-proba seç
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
@@ -19,6 +20,10 @@ tahmin eden baseline raporlanır. `--cv-k` verilirse k, yalnızca eğitim kümes
 karenin komşusu eğitimde, kendisi testte olur ve skor iyimser çıkar (sızıntı).
 `--group-split` ile CSV'deki aynı etiketli ardışık satırlar tek bir "kayıt bölümü"
 sayılır ve bir bölüm ya tamamen eğitimde ya tamamen testte kalır (CV katları da öyle).
+
+`--proba-sweep` her olasılık eşiği için test kümesinde kapsamayı (en yüksek sınıf
+olasılığı eşiğe ulaşan karelerin oranı) ve yalnızca bu karelerdeki accuracy'yi
+raporlar; `main.py --min-proba` değeri bu tabloya bakılarak seçilir.
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
 "model kuralı ne kadar iyi taklit ediyor" sorusunun cevabıdır. Gerçek doğruluk için
@@ -117,7 +122,8 @@ def select_k(X_train: List[List[float]], y_train: List[int], candidates: Sequenc
 
 def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size: float = 0.2,
                        seed: int = 42, k_candidates: Optional[Sequence[int]] = None,
-                       group_split: bool = False) -> Tuple[object, dict]:
+                       group_split: bool = False,
+                       proba_thresholds: Optional[Sequence[float]] = None) -> Tuple[object, dict]:
     """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür.
 
     `group_split=True` ise satırlar `segment_groups` ile kayıt bölümlerine ayrılır ve
@@ -131,6 +137,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     zaman tahmin eden modelin accuracy / macro F1 değeridir. k-NN skoru bunu
     belirgin şekilde geçmiyorsa model gerçekten bir şey öğrenmemiştir (özellikle
     dengesiz veride accuracy tek başına yanıltıcıdır).
+
+    `proba_thresholds` verilirse test kümesinde `proba_threshold_sweep` çalıştırılır ve
+    sonuç metriklerde `proba_sweep` altında döner.
     """
     from sklearn.dummy import DummyClassifier
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
@@ -198,9 +207,47 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     }
     if group_split:
         metrics["n_groups"] = len(set(segment_groups(y)))
+    if proba_thresholds:
+        metrics["proba_sweep"] = proba_threshold_sweep(model, X_test, y_test, proba_thresholds)
     if cv_scores is not None:
         metrics["cv_macro_f1"] = {str(c): v for c, v in cv_scores.items()}
     return model, metrics
+
+
+def proba_threshold_sweep(model, X_test: List[List[float]], y_test: List[int],
+                          thresholds: Sequence[float]) -> List[dict]:
+    """Her eşik için kapsama ve kabul edilen karelerdeki accuracy'yi hesaplar.
+
+    `main.py --min-proba` ile aynı kural kullanılır: en yüksek sınıf olasılığı eşiğin
+    altındaysa kare atlanır. Eşik yükseldikçe kapsama düşer, kabul edilen karelerde
+    accuracy genelde artar; bu tablo ikisi arasındaki dengeyi gösterir. Hiç kare
+    kabul edilmezse `accuracy` None olur. k-NN olasılıkları 1/k'nın katlarıdır.
+    """
+    if any(not 0.0 <= t <= 1.0 for t in thresholds):
+        raise ValueError(f"Eşikler 0-1 arasında olmalı: {list(thresholds)}")
+    probas = model.predict_proba(X_test)
+    classes = list(model.classes_)
+    best = [max(range(len(row)), key=lambda i: row[i]) for row in probas]
+    rows = []
+    for t in sorted(set(thresholds)):
+        kept = [j for j, row in enumerate(probas) if row[best[j]] >= t]
+        correct = sum(1 for j in kept if classes[best[j]] == y_test[j])
+        rows.append({
+            "threshold": float(t),
+            "coverage": len(kept) / len(y_test) if y_test else 0.0,
+            "n_kept": len(kept),
+            "accuracy": correct / len(kept) if kept else None,
+        })
+    return rows
+
+
+def format_proba_sweep(rows: List[dict]) -> str:
+    """Eşik / kapsama / kabul edilen karelerdeki accuracy tablosu."""
+    lines = [f"{'eşik':>6} {'kapsama':>8} {'kare':>5} {'accuracy':>9}"]
+    for r in rows:
+        acc = "-" if r["accuracy"] is None else f"{r['accuracy']:.3f}"
+        lines.append(f"{r['threshold']:>6.2f} {r['coverage']:>8.3f} {r['n_kept']:>5} {acc:>9}")
+    return "\n".join(lines)
 
 
 def refit_on_all(X: List[List[float]], y: List[int], k: int) -> object:
@@ -252,6 +299,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--refit-full", action="store_true",
                         help="--model-out ile: değerlendirmeden sonra modeli seçilen k ile tüm veride "
                              "yeniden eğitip öyle kaydet (raporlanan skor ayrı test kümesinden gelir)")
+    parser.add_argument("--proba-sweep", help="Virgülle ayrılmış olasılık eşikleri (ör. 0.6,0.8,1.0); "
+                                              "her eşik için test kümesinde kapsama ve accuracy raporlanır "
+                                              "(main.py --min-proba seçimi için)")
     args = parser.parse_args(argv)
     if not 0 < args.test_size < 1:
         parser.error("--test-size 0 ile 1 arasında olmalı")
@@ -269,9 +319,19 @@ def main(argv: Optional[List[str]] = None) -> None:
         if not k_candidates or min(k_candidates) < 1:
             parser.error("--cv-k adayları en az 1 olmalı")
 
+    proba_thresholds = None
+    if args.proba_sweep:
+        try:
+            proba_thresholds = [float(v) for v in args.proba_sweep.split(",") if v.strip()]
+        except ValueError:
+            parser.error("--proba-sweep virgülle ayrılmış sayılar olmalı (ör. 0.6,0.8)")
+        if not proba_thresholds or not all(0.0 <= t <= 1.0 for t in proba_thresholds):
+            parser.error("--proba-sweep eşikleri 0 ile 1 arasında olmalı")
+
     X, y = load_dataset(args.data)
     model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed,
-                                        k_candidates=k_candidates, group_split=args.group_split)
+                                        k_candidates=k_candidates, group_split=args.group_split,
+                                        proba_thresholds=proba_thresholds)
     if "cv_macro_f1" in metrics:
         scores = "  ".join(f"k={c}: {v:.4f}" for c, v in metrics["cv_macro_f1"].items())
         print(f"CV macro F1 (eğitim kümesi): {scores}  -> seçilen k={metrics['k']}")
@@ -284,6 +344,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}  (k={metrics['k']})")
     base = metrics["baseline"]
     print(f"baseline (en sık etiket): accuracy: {base['accuracy']:.4f}  macro_f1: {base['macro_f1']:.4f}")
+
+    if "proba_sweep" in metrics:
+        print("Olasılık eşiği taraması (test kümesi, main.py --min-proba için):")
+        print(format_proba_sweep(metrics["proba_sweep"]))
 
     metrics["refit_full"] = bool(args.refit_full)
     if args.model_out:

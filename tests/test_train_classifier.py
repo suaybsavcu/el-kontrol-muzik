@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 pytest.importorskip("sklearn")
 
 from gesture import CSV_BASLIK, OZELLIK_SAYISI  # noqa: E402
-from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset, main, refit_on_all, segment_groups, select_k, train_and_evaluate  # noqa: E402
+from train_classifier import format_confusion_matrix, format_per_class_report, format_proba_sweep, load_dataset, main, proba_threshold_sweep, refit_on_all, segment_groups, select_k, train_and_evaluate  # noqa: E402
 
 
 def _write_clustered_csv(path, per_class=20, labels=(0, 2, 5), noise=0.02, seed=0):
@@ -292,3 +292,44 @@ def test_cli_refit_full_requires_model_out(tmp_path):
     _write_clustered_csv(data, per_class=5)
     with pytest.raises(SystemExit):
         main(["--data", str(data), "--refit-full"])
+
+
+class _FixedProbaModel:
+    classes_ = [0, 2]
+
+    def predict_proba(self, X):
+        return [[0.9, 0.1], [0.6, 0.4], [0.2, 0.8], [0.4, 0.6]]
+
+
+def test_proba_threshold_sweep_reports_coverage_and_accuracy():
+    rows = proba_threshold_sweep(_FixedProbaModel(), [[0.0]] * 4, [0, 2, 2, 0], [0.0, 0.7, 0.95])
+    assert [r["threshold"] for r in rows] == [0.0, 0.7, 0.95]
+    assert rows[0] == {"threshold": 0.0, "coverage": 1.0, "n_kept": 4, "accuracy": 0.5}
+    assert rows[1] == {"threshold": 0.7, "coverage": 0.5, "n_kept": 2, "accuracy": 1.0}
+    assert rows[2]["n_kept"] == 0 and rows[2]["accuracy"] is None
+    assert "-" in format_proba_sweep(rows).splitlines()[-1]
+
+
+def test_proba_threshold_sweep_rejects_out_of_range():
+    with pytest.raises(ValueError):
+        proba_threshold_sweep(_FixedProbaModel(), [[0.0]] * 4, [0, 2, 2, 0], [1.5])
+
+
+def test_cli_proba_sweep_prints_and_saves(tmp_path, capsys):
+    data = tmp_path / "veri.csv"
+    _write_clustered_csv(data)
+    out = tmp_path / "m.json"
+    main(["--data", str(data), "--proba-sweep", "0.6,1.0", "--metrics-json", str(out)])
+    assert "Olasılık eşiği taraması" in capsys.readouterr().out
+    sweep = json.loads(out.read_text(encoding="utf-8"))["proba_sweep"]
+    assert [r["threshold"] for r in sweep] == [0.6, 1.0]
+    assert sweep[0]["coverage"] >= sweep[1]["coverage"]
+
+
+def test_cli_proba_sweep_rejects_bad_values(tmp_path):
+    data = tmp_path / "veri.csv"
+    _write_clustered_csv(data)
+    with pytest.raises(SystemExit):
+        main(["--data", str(data), "--proba-sweep", "0.5,abc"])
+    with pytest.raises(SystemExit):
+        main(["--data", str(data), "--proba-sweep", "1.2"])
