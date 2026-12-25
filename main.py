@@ -38,7 +38,10 @@ def main() -> None:
         model = joblib.load(args.model)
         print(f"Sınıflandırıcı yüklendi: {args.model}")
     calma_listesi = CalmaListesi(args.url or [VARSAYILAN_URL])
-    kaydedici = NoktaKaydedici(args.record) if args.record else None
+    try:
+        kaydedici = NoktaKaydedici(args.record) if args.record else None
+    except ValueError as hata:
+        parser.error(str(hata))
 
     if not hasattr(mp, "solutions"):
         # mediapipe >= 0.10.30 eski "solutions" API'sini kaldırdı.

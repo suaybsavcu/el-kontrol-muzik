@@ -46,7 +46,7 @@ python main.py --record veri/el_noktalari.csv              # el noktalarını et
 
 ### Veri toplama (`--record`)
 
-`--record` verilirse, parmak sayısı kararlı olduğu her karede o elin 21 noktası CSV'ye eklenir: `etiket, x0, y0, ..., x20, y20` (etiket = kararlı parmak sayısı, 0–5). Noktalar bileğe göre ötelenip en uzak noktaya bölünerek normalize edilir (`normalize_noktalar`), yani elin karedeki konumu ve kameraya uzaklığı özellikleri değiştirmez. Dosya varsa sona eklenir. Bu veri, kural tabanlı sayıma alternatif bir makine öğrenmesi sınıflandırıcısı eğitmek için kullanılabilir.
+`--record` verilirse, parmak sayısı kararlı olduğu her karede o elin 21 noktası CSV'ye eklenir: `etiket, x0, y0, ..., x20, y20` (etiket = kararlı parmak sayısı, 0–5). Noktalar bileğe göre ötelenip en uzak noktaya bölünerek normalize edilir (`normalize_noktalar`), yani elin karedeki konumu ve kameraya uzaklığı özellikleri değiştirmez. Dosya varsa sona eklenir; var olan dosyanın başlığı bu biçimde değilse (başka bir CSV) program kayda başlamadan hata verir, böylece veri seti bozulmaz. Bu veri, kural tabanlı sayıma alternatif bir makine öğrenmesi sınıflandırıcısı eğitmek için kullanılabilir.
 
 ### Sınıflandırıcı eğitimi (`train_classifier.py`)
 

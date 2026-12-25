@@ -161,11 +161,20 @@ class NoktaKaydedici:
     """Etiketli el noktası örneklerini CSV'ye yazar (`etiket, x0, y0, ..., x20, y20`).
 
     Dosya yoksa başlık satırı eklenir, varsa sona eklenir; böylece birden fazla
-    oturumda toplanan örnekler tek veri setinde birikir.
+    oturumda toplanan örnekler tek veri setinde birikir. Var olan dosyanın ilk
+    satırı `CSV_BASLIK` değilse (başka bir CSV ya da eski biçim) `ValueError`
+    verilir; aksi halde yeni satırlar uyumsuz bir dosyaya eklenir ve veri seti
+    ancak `train_classifier.py` okurken bozuk çıkar.
     """
 
     def __init__(self, yol: str):
         yeni = not os.path.exists(yol) or os.path.getsize(yol) == 0
+        if not yeni:
+            with open(yol, newline="", encoding="utf-8") as f:
+                baslik = next(csv.reader(f), None)
+            if baslik != CSV_BASLIK:
+                raise ValueError(f"{yol}: başlık 'etiket, x0, y0, ..., x20, y20' değil; "
+                                 "bu dosyaya el noktası eklenemez (yeni bir dosya adı verin)")
         self._dosya: TextIO = open(yol, "a", newline="", encoding="utf-8")
         self._yazici = csv.writer(self._dosya)
         if yeni:

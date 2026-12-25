@@ -170,6 +170,26 @@ def test_kaydedici_writes_header_once_and_appends(tmp_path):
     assert all(len(r) == 1 + OZELLIK_SAYISI for r in satirlar[1:])
 
 
+def test_kaydedici_rejects_existing_file_with_wrong_header(tmp_path):
+    yol = tmp_path / "baska.csv"
+    yol.write_text("a,b,c\n1,2,3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="başlık"):
+        NoktaKaydedici(str(yol))
+    # Dosyaya hiçbir şey eklenmemeli.
+    assert yol.read_text(encoding="utf-8") == "a,b,c\n1,2,3\n"
+
+
+def test_kaydedici_appends_to_empty_file_with_header(tmp_path):
+    yol = tmp_path / "bos.csv"
+    yol.write_text("", encoding="utf-8")
+    k = NoktaKaydedici(str(yol))
+    k.kaydet(0, yonlu_el())
+    k.kapat()
+    with open(yol, newline="", encoding="utf-8") as f:
+        satirlar = list(csv.reader(f))
+    assert satirlar[0] == CSV_BASLIK and len(satirlar) == 2
+
+
 class _SabitModel:
     """predict / predict_proba arayüzlü sahte sınıflandırıcı."""
 
