@@ -185,6 +185,8 @@ class NoktaKaydedici:
 
     def kaydet(self, etiket: int, landmarks: Sequence) -> None:
         self._yazici.writerow([etiket] + normalize_noktalar(landmarks))
+        # Program Ctrl+C ile ya da hatayla kapanırsa toplanan örnekler tamponda kaybolmasın.
+        self._dosya.flush()
         self.sayac += 1
 
     def kapat(self) -> None:

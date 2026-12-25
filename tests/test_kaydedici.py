@@ -21,3 +21,12 @@ def test_yalniz_dosya_adi_da_kabul_edilir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     NoktaKaydedici("kayit.csv").kapat()
     assert (tmp_path / "kayit.csv").exists()
+
+
+def test_kayit_dosya_kapanmadan_diske_yazilir(tmp_path):
+    yol = tmp_path / "k.csv"
+    kaydedici = NoktaKaydedici(str(yol))
+    kaydedici.kaydet(5, EL)
+    satirlar = yol.read_text(encoding="utf-8").splitlines()
+    kaydedici.kapat()
+    assert len(satirlar) == 2 and satirlar[1].startswith("5,")
