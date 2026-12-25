@@ -168,6 +168,8 @@ class NoktaKaydedici:
     """
 
     def __init__(self, yol: str):
+        # README'deki `--record veri/el_noktalari.csv` komutu klasör yokken de çalışsın.
+        os.makedirs(os.path.dirname(yol) or ".", exist_ok=True)
         yeni = not os.path.exists(yol) or os.path.getsize(yol) == 0
         if not yeni:
             with open(yol, newline="", encoding="utf-8") as f:
