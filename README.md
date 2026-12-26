@@ -57,6 +57,7 @@ python train_classifier.py --data veri/el_noktalari.csv --cv-k 1,3,5,7,9   # k'y
 python train_classifier.py --data veri/el_noktalari.csv --group-split    # kayıt bölümlerini bölmeden ayır
 python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full  # kaydetmeden önce tüm veride yeniden eğit
 python train_classifier.py --data veri/el_noktalari.csv --proba-sweep 0.6,0.8,1.0  # --min-proba eşiğini seç
+python train_classifier.py --data veri/el_noktalari.csv --augment-mirror  # eğitim kümesine sol/sağ el ayna kopyası ekle
 ```
 
 Eğitilen modeli canlı kullanmak için:
@@ -75,6 +76,8 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 `--record` art arda gelen, birbirine çok benzeyen kareleri kaydeder; rastgele ayrımda bir karenin neredeyse aynısı eğitimde kaldığı için test skoru iyimser çıkar. `--group-split` verilirse CSV'deki aynı etiketli ardışık satırlar tek bir kayıt bölümü sayılır ve her bölüm ya tamamen eğitimde ya tamamen testte kalır (`StratifiedGroupKFold`; `--cv-k` katları da bölümlere göre oluşur). Bunun için her parmak sayısını en az iki ayrı seferde kaydedin. `--metrics-json` çıktısında `split` (`random` / `group`) ve gruplu ayrımda `n_groups` yer alır. İki ayrımın skorları arasındaki fark, rastgele ayrımın ne kadar iyimser olduğunu gösterir.
 
 `--refit-full` (yalnızca `--model-out` ile) değerlendirmeden sonra modeli seçilen k ile tüm veride (eğitim + test) yeniden eğitip öyle kaydeder; canlı kullanılan model ayrılan test örneklerini de görür. Yazdırılan skorlar yine eğitim kümesiyle eğitilen modelin ayrı test kümesindeki skorudur; yeniden eğitilen modelin skoru ayrıca ölçülmez. `--metrics-json` çıktısında `refit_full` alanı bunu belirtir.
+
+`--augment-mirror` eğitim kümesine her satırın yatay ayna kopyasını (x koordinatları ters işaretli) ekler; tek elle toplanan veri diğer eli de temsil eder ve parmak sayısı etiketi değişmez. Kopyalar ayrımdan sonra yalnızca eğitim kümesine eklenir (gruplu ayrımda kaynağıyla aynı kayıt bölümünde kalır), test kümesi gerçek kayıtlardan oluşur. `--refit-full` ile birlikte kullanılırsa tüm veri aynalanarak eğitilir. `--metrics-json` çıktısında `augment` ve kopyasız eğitim boyutu `n_train_original` yer alır.
 
 `--proba-sweep` her olasılık eşiği için test kümesinde kapsamayı (en yüksek sınıf olasılığı eşiğe ulaşan karelerin oranı) ve yalnızca kabul edilen karelerdeki accuracy'yi yazdırır; `main.py --min-proba` ile aynı kural kullanılır. Eşik yükseldikçe daha az kare kabul edilir, kabul edilenlerde hata genelde azalır. k-NN olasılıkları 1/k'nın katlarıdır (k=5 için 0.2, 0.4, ...). Sonuç `--metrics-json` çıktısında `proba_sweep` altında yer alır.
 

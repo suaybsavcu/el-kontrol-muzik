@@ -8,6 +8,7 @@ Kullanım:
     python train_classifier.py --data veri/el_noktalari.csv --group-split      # kayıt bölümlerine göre ayır
     python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full
     python train_classifier.py --data veri/el_noktalari.csv --proba-sweep 0.6,0.8,1.0  # --min-proba seç
+    python train_classifier.py --data veri/el_noktalari.csv --augment-mirror   # sol/sağ el ayna kopyası
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
@@ -24,6 +25,11 @@ sayılır ve bir bölüm ya tamamen eğitimde ya tamamen testte kalır (CV katla
 `--proba-sweep` her olasılık eşiği için test kümesinde kapsamayı (en yüksek sınıf
 olasılığı eşiğe ulaşan karelerin oranı) ve yalnızca bu karelerdeki accuracy'yi
 raporlar; `main.py --min-proba` değeri bu tabloya bakılarak seçilir.
+
+`--augment-mirror` eğitim kümesine her satırın yatay ayna kopyasını (x koordinatları
+ters işaretli) ekler: tek elle kaydedilen veri diğer eli de temsil eder. Kopyalar
+yalnızca ayrımdan SONRA ve yalnızca eğitim kümesine eklenir; test kümesi gerçek
+kayıtlardan oluşur ve bir test satırının aynası eğitimde bulunmaz (sızıntı olmaz).
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
 "model kuralı ne kadar iyi taklit ediyor" sorusunun cevabıdır. Gerçek doğruluk için
@@ -57,6 +63,30 @@ def load_dataset(path: str) -> Tuple[List[List[float]], List[int]]:
     if not X:
         raise ValueError(f"{path}: hiç örnek yok")
     return X, y
+
+
+def mirror_features(row: Sequence[float]) -> List[float]:
+    """`normalize_noktalar` özelliğinin yatay aynası: x bileşenleri (çift indeksler) ters işaretlenir.
+
+    Özellikler bileğe göre ötelendiği için ayna, sağ elin sol ele dönüşmesi gibidir;
+    parmak sayısı (etiket) değişmez.
+    """
+    if len(row) != OZELLIK_SAYISI:
+        raise ValueError(f"{OZELLIK_SAYISI} özellik bekleniyordu, gelen: {len(row)}")
+    return [-v if i % 2 == 0 else v for i, v in enumerate(row)]
+
+
+def augment_with_mirror(X: List[List[float]], y: List[int],
+                        groups: Optional[Sequence[int]] = None):
+    """X'e her satırın aynasını ekler; etiketler (ve varsa kayıt bölümleri) kopyalanır.
+
+    Ayna kopya, kaynağıyla aynı kayıt bölümünde kalır; böylece gruplu CV'de bir satır
+    ile aynası farklı katlara düşüp skoru şişirmez. Döndürür: (X, y, groups).
+    """
+    X_aug = list(X) + [mirror_features(row) for row in X]
+    y_aug = list(y) + list(y)
+    groups_aug = None if groups is None else list(groups) + list(groups)
+    return X_aug, y_aug, groups_aug
 
 
 def segment_groups(y: Sequence[int]) -> List[int]:
@@ -123,7 +153,8 @@ def select_k(X_train: List[List[float]], y_train: List[int], candidates: Sequenc
 def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size: float = 0.2,
                        seed: int = 42, k_candidates: Optional[Sequence[int]] = None,
                        group_split: bool = False,
-                       proba_thresholds: Optional[Sequence[float]] = None) -> Tuple[object, dict]:
+                       proba_thresholds: Optional[Sequence[float]] = None,
+                       augment_mirror: bool = False) -> Tuple[object, dict]:
     """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür.
 
     `group_split=True` ise satırlar `segment_groups` ile kayıt bölümlerine ayrılır ve
@@ -140,6 +171,10 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
 
     `proba_thresholds` verilirse test kümesinde `proba_threshold_sweep` çalıştırılır ve
     sonuç metriklerde `proba_sweep` altında döner.
+
+    `augment_mirror=True` ise ayrımdan sonra yalnızca eğitim kümesine ayna kopyalar
+    eklenir (bkz. `augment_with_mirror`); `n_train` artırılmış boyutu, `n_train_original`
+    kopyasız boyutu verir. Test kümesi değişmez.
     """
     from sklearn.dummy import DummyClassifier
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
@@ -173,6 +208,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
         X_train, X_test, y_train, y_test = train_test_split(
             X, y, test_size=test_size, random_state=seed, stratify=y
         )
+    n_train_original = len(X_train)
+    if augment_mirror:
+        X_train, y_train, groups_train = augment_with_mirror(X_train, y_train, groups_train)
     cv_scores = None
     if k_candidates:
         k, cv_scores = select_k(X_train, y_train, k_candidates, seed=seed, groups=groups_train)
@@ -187,7 +225,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     )
     metrics = {
         "n_train": len(X_train),
+        "n_train_original": n_train_original,
         "n_test": len(X_test),
+        "augment": "mirror" if augment_mirror else None,
         "k": model.n_neighbors,
         "split": "group" if group_split else "random",
         "labels": labels,
@@ -250,13 +290,13 @@ def format_proba_sweep(rows: List[dict]) -> str:
     return "\n".join(lines)
 
 
-def refit_on_all(X: List[List[float]], y: List[int], k: int) -> object:
+def refit_on_all(X: List[List[float]], y: List[int], k: int, augment_mirror: bool = False) -> object:
     """Değerlendirmede seçilen k ile k-NN'i TÜM veride (eğitim + test) yeniden eğitir.
 
     Test skoru ayrı tutulan küme üzerinde zaten ölçüldü; canlı kullanılacak modelin
     test örneklerini de görmesi, özellikle az veride, daha fazla komşu demek. Bu
     modelin skoru ölçülmemiştir: raporlanan metrikler eğitim kümesiyle eğitilen
-    modele aittir.
+    modele aittir. `augment_mirror=True` ise tüm veriye ayna kopyalar eklenir.
     """
     from sklearn.neighbors import KNeighborsClassifier
 
@@ -264,6 +304,8 @@ def refit_on_all(X: List[List[float]], y: List[int], k: int) -> object:
         raise ValueError("X ve y aynı uzunlukta ve boş olmayan listeler olmalı")
     if k < 1:
         raise ValueError(f"k en az 1 olmalı: {k}")
+    if augment_mirror:
+        X, y, _ = augment_with_mirror(X, y)
     return KNeighborsClassifier(n_neighbors=min(k, len(X))).fit(X, y)
 
 
@@ -293,6 +335,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--group-split", action="store_true",
                         help="Aynı etiketli ardışık satırları (kayıt bölümü) bölmeden ayır; "
                              "ardışık benzer karelerin test skorunu şişirmesini önler")
+    parser.add_argument("--augment-mirror", action="store_true",
+                        help="Eğitim kümesine her satırın yatay ayna kopyasını ekle (diğer el için); "
+                             "test kümesi değişmez")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model-out", help="Eğitilen modeli joblib ile kaydet")
     parser.add_argument("--metrics-json", help="Metrikleri JSON olarak kaydet")
@@ -331,12 +376,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     X, y = load_dataset(args.data)
     model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed,
                                         k_candidates=k_candidates, group_split=args.group_split,
-                                        proba_thresholds=proba_thresholds)
+                                        proba_thresholds=proba_thresholds,
+                                        augment_mirror=args.augment_mirror)
     if "cv_macro_f1" in metrics:
         scores = "  ".join(f"k={c}: {v:.4f}" for c, v in metrics["cv_macro_f1"].items())
         print(f"CV macro F1 (eğitim kümesi): {scores}  -> seçilen k={metrics['k']}")
 
     split = (f"gruplu ayrım, {metrics['n_groups']} kayıt bölümü" if args.group_split else "rastgele ayrım")
+    if args.augment_mirror:
+        split += f"; eğitim ayna kopyalarıyla {metrics['n_train_original']} -> {metrics['n_train']}"
     print(f"Örnek: {len(y)}  (eğitim {metrics['n_train']}, test {metrics['n_test']}; {split})  "
           f"sınıflar: {metrics['class_counts']}")
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
@@ -354,8 +402,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         import joblib
 
         if args.refit_full:
-            model = refit_on_all(X, y, metrics["k"])
-            print(f"Model tüm veride ({len(y)} örnek, k={model.n_neighbors}) yeniden eğitildi")
+            model = refit_on_all(X, y, metrics["k"], augment_mirror=args.augment_mirror)
+            n_fit = 2 * len(y) if args.augment_mirror else len(y)
+            print(f"Model tüm veride ({n_fit} örnek, k={model.n_neighbors}) yeniden eğitildi")
         joblib.dump(model, args.model_out)
         print(f"Model kaydedildi: {args.model_out}")
     if args.metrics_json:

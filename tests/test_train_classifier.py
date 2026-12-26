@@ -333,3 +333,60 @@ def test_cli_proba_sweep_rejects_bad_values(tmp_path):
         main(["--data", str(data), "--proba-sweep", "0.5,abc"])
     with pytest.raises(SystemExit):
         main(["--data", str(data), "--proba-sweep", "1.2"])
+
+
+def test_mirror_features_negates_only_x_and_validates_length():
+    from train_classifier import mirror_features
+
+    row = [float(i + 1) for i in range(OZELLIK_SAYISI)]
+    mirrored = mirror_features(row)
+    assert mirrored[0::2] == [-v for v in row[0::2]]
+    assert mirrored[1::2] == row[1::2]
+    assert mirror_features(mirrored) == row
+    with pytest.raises(ValueError):
+        mirror_features(row[:-1])
+
+
+def test_augment_mirror_only_grows_train_split_and_keeps_groups():
+    from train_classifier import augment_with_mirror
+
+    X = [[0.1] * OZELLIK_SAYISI, [0.2] * OZELLIK_SAYISI]
+    X_aug, y_aug, g_aug = augment_with_mirror(X, [3, 4], groups=[0, 1])
+    assert len(X_aug) == 4 and y_aug == [3, 4, 3, 4] and g_aug == [0, 1, 0, 1]
+    assert X_aug[2][0] == pytest.approx(-0.1) and X_aug[2][1] == pytest.approx(0.1)
+
+
+def test_train_and_evaluate_with_mirror_keeps_test_set_real(tmp_path):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path)
+    X, y = load_dataset(str(path))
+    _, plain = train_and_evaluate(X, y, k=3, test_size=0.25)
+    _, aug = train_and_evaluate(X, y, k=3, test_size=0.25, augment_mirror=True)
+    assert plain["augment"] is None and aug["augment"] == "mirror"
+    assert aug["n_train_original"] == plain["n_train"]
+    assert aug["n_train"] == 2 * plain["n_train"]
+    assert aug["n_test"] == plain["n_test"]
+    assert aug["accuracy"] == pytest.approx(1.0)
+
+
+def test_mirror_augmented_model_recognizes_the_other_hand(tmp_path):
+    from train_classifier import mirror_features
+
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path)
+    X, y = load_dataset(str(path))
+    plain = refit_on_all(X, y, k=1)
+    aug = refit_on_all(X, y, k=1, augment_mirror=True)
+    mirrored = [mirror_features(row) for row in X]
+    assert list(aug.predict(mirrored)) == y
+    assert aug.n_samples_fit_ == 2 * plain.n_samples_fit_
+
+
+def test_cli_augment_mirror_reports_original_train_size(tmp_path, capsys):
+    path = tmp_path / "veri.csv"
+    out = tmp_path / "metrics.json"
+    _write_clustered_csv(path)
+    main(["--data", str(path), "--k", "3", "--augment-mirror", "--metrics-json", str(out)])
+    metrics = json.loads(out.read_text(encoding="utf-8"))
+    assert metrics["augment"] == "mirror"
+    assert "ayna kopyalarıyla" in capsys.readouterr().out
