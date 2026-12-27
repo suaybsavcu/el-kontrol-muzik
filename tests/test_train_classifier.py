@@ -390,3 +390,35 @@ def test_cli_augment_mirror_reports_original_train_size(tmp_path, capsys):
     metrics = json.loads(out.read_text(encoding="utf-8"))
     assert metrics["augment"] == "mirror"
     assert "ayna kopyalarıyla" in capsys.readouterr().out
+
+
+def test_compare_models_reports_all_models_on_the_same_split(tmp_path):
+    from train_classifier import format_model_comparison
+
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path)
+    X, y = load_dataset(str(path))
+    _, m = train_and_evaluate(X, y, k=3, test_size=0.25, compare_models=True)
+    comp = m["model_comparison"]
+    assert set(comp) == {"knn", "logreg", "random_forest"}
+    assert comp["knn"] == {"accuracy": m["accuracy"], "macro_f1": m["macro_f1"]}
+    assert all(r["macro_f1"] == pytest.approx(1.0) for r in comp.values())  # ayrık kümeler
+    lines = format_model_comparison(comp, m["baseline"]).splitlines()
+    assert lines[0].split() == ["model", "accuracy", "macro_f1"]
+    assert lines[-1].split()[0] == "baseline" and len(lines) == 5
+
+
+def test_compare_models_is_off_by_default(tmp_path):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path)
+    X, y = load_dataset(str(path))
+    _, m = train_and_evaluate(X, y, k=3, test_size=0.25)
+    assert "model_comparison" not in m
+
+
+def test_cli_compare_models_prints_table(tmp_path, capsys):
+    data, metrics_path = tmp_path / "veri.csv", tmp_path / "m.json"
+    _write_clustered_csv(data)
+    main(["--data", str(data), "--k", "3", "--compare-models", "--metrics-json", str(metrics_path)])
+    assert "Model karşılaştırması" in capsys.readouterr().out
+    assert "logreg" in json.loads(metrics_path.read_text(encoding="utf-8"))["model_comparison"]

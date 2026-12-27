@@ -58,6 +58,7 @@ python train_classifier.py --data veri/el_noktalari.csv --group-split    # kayı
 python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full  # kaydetmeden önce tüm veride yeniden eğit
 python train_classifier.py --data veri/el_noktalari.csv --proba-sweep 0.6,0.8,1.0  # --min-proba eşiğini seç
 python train_classifier.py --data veri/el_noktalari.csv --augment-mirror  # eğitim kümesine sol/sağ el ayna kopyası ekle
+python train_classifier.py --data veri/el_noktalari.csv --compare-models  # k-NN'i lojistik regresyon ve random forest ile kıyasla
 ```
 
 Eğitilen modeli canlı kullanmak için:
@@ -80,6 +81,8 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 `--augment-mirror` eğitim kümesine her satırın yatay ayna kopyasını (x koordinatları ters işaretli) ekler; tek elle toplanan veri diğer eli de temsil eder ve parmak sayısı etiketi değişmez. Kopyalar ayrımdan sonra yalnızca eğitim kümesine eklenir (gruplu ayrımda kaynağıyla aynı kayıt bölümünde kalır), test kümesi gerçek kayıtlardan oluşur. `--refit-full` ile birlikte kullanılırsa tüm veri aynalanarak eğitilir. `--metrics-json` çıktısında `augment` ve kopyasız eğitim boyutu `n_train_original` yer alır.
 
 `--proba-sweep` her olasılık eşiği için test kümesinde kapsamayı (en yüksek sınıf olasılığı eşiğe ulaşan karelerin oranı) ve yalnızca kabul edilen karelerdeki accuracy'yi yazdırır; `main.py --min-proba` ile aynı kural kullanılır. Eşik yükseldikçe daha az kare kabul edilir, kabul edilenlerde hata genelde azalır. k-NN olasılıkları 1/k'nın katlarıdır (k=5 için 0.2, 0.4, ...). Sonuç `--metrics-json` çıktısında `proba_sweep` altında yer alır.
+
+`--compare-models` aynı eğitim / test ayrımında (gruplu ayrım ve `--augment-mirror` dahil) lojistik regresyon ve random forest (200 ağaç) da eğitir; k-NN, bu iki model ve baseline'ın test accuracy / macro F1 değerlerini macro F1'e göre sıralı tek tabloda yazdırır (`--metrics-json` çıktısında `model_comparison`). k-NN'in bu veri için doğru seçim olup olmadığını gösterir; `--model-out` ile kaydedilen ve `main.py --model` ile kullanılan model yine k-NN'dir.
 
 ## Proje Yapısı
 

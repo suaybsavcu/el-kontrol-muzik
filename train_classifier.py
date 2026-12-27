@@ -9,6 +9,7 @@ Kullanım:
     python train_classifier.py --data veri/el_noktalari.csv --model-out model.joblib --refit-full
     python train_classifier.py --data veri/el_noktalari.csv --proba-sweep 0.6,0.8,1.0  # --min-proba seç
     python train_classifier.py --data veri/el_noktalari.csv --augment-mirror   # sol/sağ el ayna kopyası
+    python train_classifier.py --data veri/el_noktalari.csv --compare-models   # k-NN'i LogReg / RF ile kıyasla
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
@@ -30,6 +31,9 @@ raporlar; `main.py --min-proba` değeri bu tabloya bakılarak seçilir.
 ters işaretli) ekler: tek elle kaydedilen veri diğer eli de temsil eder. Kopyalar
 yalnızca ayrımdan SONRA ve yalnızca eğitim kümesine eklenir; test kümesi gerçek
 kayıtlardan oluşur ve bir test satırının aynası eğitimde bulunmaz (sızıntı olmaz).
+
+`--compare-models` aynı eğitim / test ayrımında lojistik regresyon ve random forest da
+eğitip test skorlarını k-NN ve baseline ile tek tabloda yazdırır. Kaydedilen model yine k-NN'dir.
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
 "model kuralı ne kadar iyi taklit ediyor" sorusunun cevabıdır. Gerçek doğruluk için
@@ -154,7 +158,8 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
                        seed: int = 42, k_candidates: Optional[Sequence[int]] = None,
                        group_split: bool = False,
                        proba_thresholds: Optional[Sequence[float]] = None,
-                       augment_mirror: bool = False) -> Tuple[object, dict]:
+                       augment_mirror: bool = False,
+                       compare_models: bool = False) -> Tuple[object, dict]:
     """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür.
 
     `group_split=True` ise satırlar `segment_groups` ile kayıt bölümlerine ayrılır ve
@@ -175,6 +180,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     `augment_mirror=True` ise ayrımdan sonra yalnızca eğitim kümesine ayna kopyalar
     eklenir (bkz. `augment_with_mirror`); `n_train` artırılmış boyutu, `n_train_original`
     kopyasız boyutu verir. Test kümesi değişmez.
+
+    `compare_models=True` ise aynı eğitim kümesinde lojistik regresyon ve random forest
+    eğitilir; test skorları metriklerde `model_comparison` altında döner (k-NN dahil).
     """
     from sklearn.dummy import DummyClassifier
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
@@ -249,9 +257,46 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
         metrics["n_groups"] = len(set(segment_groups(y)))
     if proba_thresholds:
         metrics["proba_sweep"] = proba_threshold_sweep(model, X_test, y_test, proba_thresholds)
+    if compare_models:
+        metrics["model_comparison"] = compare_classifiers(X_train, y_train, X_test, y_test, labels, seed)
+        metrics["model_comparison"]["knn"] = {"accuracy": metrics["accuracy"], "macro_f1": metrics["macro_f1"]}
     if cv_scores is not None:
         metrics["cv_macro_f1"] = {str(c): v for c, v in cv_scores.items()}
     return model, metrics
+
+
+def compare_classifiers(X_train: List[List[float]], y_train: List[int], X_test: List[List[float]],
+                        y_test: List[int], labels: Sequence[int], seed: int = 42) -> Dict[str, Dict[str, float]]:
+    """Aynı ayrımda lojistik regresyon ve random forest'ı eğitip test skorlarını döndürür.
+
+    k-NN'in bu veri için doğru seçim olup olmadığını görmek içindir: 42 boyutlu,
+    normalize edilmiş el noktalarında basit doğrusal bir model de yeterli olabilir.
+    """
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import accuracy_score, f1_score
+
+    candidates = {
+        "logreg": LogisticRegression(max_iter=2000),
+        "random_forest": RandomForestClassifier(n_estimators=200, random_state=seed),
+    }
+    results = {}
+    for name, clf in candidates.items():
+        pred = clf.fit(X_train, y_train).predict(X_test)
+        results[name] = {
+            "accuracy": float(accuracy_score(y_test, pred)),
+            "macro_f1": float(f1_score(y_test, pred, labels=list(labels), average="macro", zero_division=0)),
+        }
+    return results
+
+
+def format_model_comparison(comparison: Dict[str, Dict[str, float]], baseline: Dict[str, float]) -> str:
+    """Model karşılaştırmasını macro F1'e göre azalan sırada tablo olarak biçimlendirir."""
+    rows = sorted(comparison.items(), key=lambda kv: kv[1]["macro_f1"], reverse=True)
+    rows.append(("baseline", baseline))
+    lines = [f"{'model':>14} {'accuracy':>9} {'macro_f1':>9}"]
+    lines += [f"{name:>14} {m['accuracy']:>9.4f} {m['macro_f1']:>9.4f}" for name, m in rows]
+    return "\n".join(lines)
 
 
 def proba_threshold_sweep(model, X_test: List[List[float]], y_test: List[int],
@@ -344,6 +389,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--refit-full", action="store_true",
                         help="--model-out ile: değerlendirmeden sonra modeli seçilen k ile tüm veride "
                              "yeniden eğitip öyle kaydet (raporlanan skor ayrı test kümesinden gelir)")
+    parser.add_argument("--compare-models", action="store_true",
+                        help="Aynı ayrımda lojistik regresyon ve random forest'ı da eğitip k-NN ile karşılaştır")
     parser.add_argument("--proba-sweep", help="Virgülle ayrılmış olasılık eşikleri (ör. 0.6,0.8,1.0); "
                                               "her eşik için test kümesinde kapsama ve accuracy raporlanır "
                                               "(main.py --min-proba seçimi için)")
@@ -377,7 +424,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed,
                                         k_candidates=k_candidates, group_split=args.group_split,
                                         proba_thresholds=proba_thresholds,
-                                        augment_mirror=args.augment_mirror)
+                                        augment_mirror=args.augment_mirror,
+                                        compare_models=args.compare_models)
     if "cv_macro_f1" in metrics:
         scores = "  ".join(f"k={c}: {v:.4f}" for c, v in metrics["cv_macro_f1"].items())
         print(f"CV macro F1 (eğitim kümesi): {scores}  -> seçilen k={metrics['k']}")
@@ -392,6 +440,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}  (k={metrics['k']})")
     base = metrics["baseline"]
     print(f"baseline (en sık etiket): accuracy: {base['accuracy']:.4f}  macro_f1: {base['macro_f1']:.4f}")
+
+    if "model_comparison" in metrics:
+        print("Model karşılaştırması (aynı test kümesi, macro F1'e göre sıralı):")
+        print(format_model_comparison(metrics["model_comparison"], base))
 
     if "proba_sweep" in metrics:
         print("Olasılık eşiği taraması (test kümesi, main.py --min-proba için):")
