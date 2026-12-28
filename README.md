@@ -61,6 +61,18 @@ python train_classifier.py --data veri/el_noktalari.csv --augment-mirror  # eği
 python train_classifier.py --data veri/el_noktalari.csv --compare-models  # k-NN'i lojistik regresyon ve random forest ile kıyasla
 ```
 
+### Ayrı bir kayıtta değerlendirme (`evaluate_model.py`)
+
+`train_classifier.py`'nin test skoru aynı kişi, ışık ve kameradan ayrılan satırlarla ölçülür. Modelin başka bir elde / ortamda ne kadar iyi çalıştığını görmek için o ortamda ayrı bir CSV kaydedip kaydedilmiş modeli onunla değerlendirin:
+
+```bash
+python main.py --record veri/arkadas.csv          # başka kişi, ışık ya da kamera
+python evaluate_model.py --model model.joblib --data veri/arkadas.csv --metrics-json dis_test.json
+python evaluate_model.py --model model.joblib --data veri/arkadas.csv --min-proba 0.8  # main.py ile aynı eşik
+```
+
+Accuracy, macro F1, confusion matrix ve sınıf bazında precision / recall / F1 yazdırılır. Model eğitimde hiç görmediği bir parmak sayısıyla karşılaşırsa uyarı verir (JSON'da `unseen_labels`). `--min-proba` verilirse kapsama (eşiği geçen kare oranı) ve yalnızca kabul edilen karelerdeki accuracy de raporlanır (JSON'da `min_proba`). Bu skor ile `train_classifier.py` test skoru arasındaki fark, modelin yeni ortama ne kadar genellendiğini gösterir.
+
 Eğitilen modeli canlı kullanmak için:
 
 ```bash
@@ -90,7 +102,8 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 ├── main.py           # kamera döngüsü, mediapipe el algılama, tarayıcı
 ├── gesture.py        # parmak sayma (kural ya da eğitilmiş model: model_ile_say), titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
 ├── train_classifier.py  # --record CSV'sinden k-NN eğitimi ve değerlendirmesi (accuracy, macro F1, confusion matrix, sınıf bazında P/R/F1, baseline)
-├── tests/            # gesture.py ve train_classifier.py birim testleri (kamera gerekmez)
+├── evaluate_model.py # kaydedilmiş modeli ayrı bir CSV'de (başka kişi / ortam) değerlendirir
+├── tests/            # gesture.py, train_classifier.py ve evaluate_model.py birim testleri (kamera gerekmez)
 └── requirements.txt
 ```
 

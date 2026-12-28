@@ -1,0 +1,69 @@
+"""evaluate_model.py testleri (sentetik CSV ve küçük k-NN; kamera gerekmez)."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+pytest.importorskip("sklearn")
+joblib = pytest.importorskip("joblib")
+
+from evaluate_model import evaluate_saved_model, main  # noqa: E402
+from train_classifier import load_dataset, refit_on_all  # noqa: E402
+from tests.test_train_classifier import _write_clustered_csv  # noqa: E402
+
+
+def _model(tmp_path, labels=(0, 2, 5)):
+    train_csv = tmp_path / "egitim.csv"
+    _write_clustered_csv(train_csv, labels=labels, seed=0)
+    X, y = load_dataset(str(train_csv))
+    return refit_on_all(X, y, k=3)
+
+
+def test_saved_model_scores_well_on_new_recording_of_same_clusters(tmp_path):
+    model = _model(tmp_path)
+    test_csv = tmp_path / "yeni.csv"
+    _write_clustered_csv(test_csv, seed=1)
+    X, y = load_dataset(str(test_csv))
+    metrics = evaluate_saved_model(model, X, y)
+    assert metrics["n"] == 60 and metrics["accuracy"] == 1.0
+    assert metrics["confusion_matrix"] == [[20, 0, 0], [0, 20, 0], [0, 0, 20]]
+    assert metrics["unseen_labels"] == []
+
+
+def test_labels_the_model_never_saw_are_reported(tmp_path):
+    model = _model(tmp_path, labels=(0, 2))
+    test_csv = tmp_path / "yeni.csv"
+    _write_clustered_csv(test_csv, labels=(0, 2, 5), seed=1)
+    X, y = load_dataset(str(test_csv))
+    metrics = evaluate_saved_model(model, X, y)
+    assert metrics["unseen_labels"] == [5]
+    assert metrics["labels"] == [0, 2, 5]
+    assert metrics["per_class"]["5"]["recall"] == 0.0
+
+
+def test_min_proba_reports_coverage(tmp_path):
+    model = _model(tmp_path)
+    test_csv = tmp_path / "yeni.csv"
+    _write_clustered_csv(test_csv, seed=1)
+    X, y = load_dataset(str(test_csv))
+    mp = evaluate_saved_model(model, X, y, min_proba=1.0)["min_proba"]
+    assert mp["coverage"] == 1.0 and mp["accuracy_accepted"] == 1.0
+
+
+def test_cli_writes_metrics_json(tmp_path, capsys):
+    model_path = tmp_path / "model.joblib"
+    joblib.dump(_model(tmp_path), model_path)
+    test_csv = tmp_path / "yeni.csv"
+    _write_clustered_csv(test_csv, seed=2)
+    out = tmp_path / "dis_test.json"
+    main(["--model", str(model_path), "--data", str(test_csv), "--metrics-json", str(out)])
+    assert "accuracy: 1.0000" in capsys.readouterr().out
+    assert json.loads(out.read_text(encoding="utf-8"))["n"] == 60
+
+
+def test_cli_rejects_invalid_min_proba(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["--model", "m.joblib", "--data", "d.csv", "--min-proba", "1.5"])
