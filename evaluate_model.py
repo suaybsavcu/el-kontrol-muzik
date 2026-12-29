@@ -11,7 +11,8 @@ asıl soru başka bir el / ortamda ne kadar iyi çalıştığıdır (dağılım 
 modeli hiç görmediği bir CSV'de çalıştırır ve accuracy, macro F1, confusion matrix ve
 sınıf bazında precision / recall / F1 raporlar. `--min-proba` verilirse `main.py
 --min-proba` ile aynı kural uygulanır: kapsama (kabul edilen kare oranı) ve yalnızca
-kabul edilen karelerdeki accuracy de yazdırılır.
+kabul edilen karelerdeki accuracy de yazdırılır. En sık karışan (gerçek -> tahmin) parmak
+sayısı çiftleri de listelenir (`--top-confusions`), hata analizine nereden başlanacağını gösterir.
 """
 import argparse
 import json
@@ -20,8 +21,28 @@ from typing import List, Optional, Sequence
 from train_classifier import format_confusion_matrix, format_per_class_report, load_dataset
 
 
+def top_confusions(cm: List[List[int]], labels: List[int], n: int = 3) -> List[dict]:
+    """Confusion matrix'te köşegen dışındaki en büyük ``n`` hücreyi döndürür.
+
+    Döndürür: ``[{"true": 4, "pred": 5, "count": 7, "rate": 0.35}, ...]``; ``rate`` o gerçek
+    sınıfın örneklerinin yüzde kaçının bu tahmine kaydığıdır. Sıfır olan hücreler atlanır,
+    eşitlikte gerçek etiket küçük olan önce gelir.
+    """
+    if n < 0:
+        raise ValueError(f"n negatif olamaz, verilen: {n}")
+    cells = []
+    for i, row in enumerate(cm):
+        total = sum(row)
+        for j, count in enumerate(row):
+            if i != j and count > 0:
+                cells.append({"true": labels[i], "pred": labels[j], "count": int(count),
+                              "rate": count / total})
+    cells.sort(key=lambda c: (-c["count"], c["true"], c["pred"]))
+    return cells[:n]
+
+
 def evaluate_saved_model(model, X: List[List[float]], y: List[int],
-                         min_proba: float = 0.0) -> dict:
+                         min_proba: float = 0.0, top_n: int = 3) -> dict:
     """Modeli (X, y) üzerinde değerlendirir; metrik sözlüğü döndürür.
 
     Etiket listesi hem veride hem modelin sınıflarında geçen etiketlerin birleşimidir;
@@ -48,6 +69,7 @@ def evaluate_saved_model(model, X: List[List[float]], y: List[int],
         },
         "unseen_labels": sorted(set(y) - {int(c) for c in model.classes_}),
     }
+    metrics["top_confusions"] = top_confusions(metrics["confusion_matrix"], labels, n=top_n)
     if min_proba > 0:
         top = [max(row) for row in model.predict_proba(X)]
         accepted = [i for i, p in enumerate(top) if p >= min_proba]
@@ -65,16 +87,20 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--data", required=True, help="Modelin görmediği, --record ile toplanmış CSV")
     parser.add_argument("--min-proba", type=float, default=0.0,
                         help="main.py --min-proba ile aynı eşik; verilirse kapsama ve kabul edilen kare accuracy'si")
+    parser.add_argument("--top-confusions", type=int, default=3, metavar="N",
+                        help="En sık karışan N (gerçek -> tahmin) çiftini yazdır (varsayılan: 3, 0 = kapalı)")
     parser.add_argument("--metrics-json", help="Metrikleri JSON olarak kaydet")
     args = parser.parse_args(argv)
     if not 0.0 <= args.min_proba <= 1.0:
         parser.error("--min-proba 0 ile 1 arasında olmalı")
+    if args.top_confusions < 0:
+        parser.error("--top-confusions negatif olamaz")
 
     import joblib
 
     model = joblib.load(args.model)
     X, y = load_dataset(args.data)
-    metrics = evaluate_saved_model(model, X, y, min_proba=args.min_proba)
+    metrics = evaluate_saved_model(model, X, y, min_proba=args.min_proba, top_n=args.top_confusions)
 
     print(f"Örnek: {metrics['n']}  ({args.data})")
     if metrics["unseen_labels"]:
@@ -82,6 +108,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
     print(format_per_class_report(metrics["per_class"]))
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}")
+    if args.top_confusions > 0:
+        if metrics["top_confusions"]:
+            print("En sık karışan çiftler (gerçek -> tahmin):")
+            for c in metrics["top_confusions"]:
+                print(f"  {c['true']} -> {c['pred']}: {c['count']} örnek (%{100 * c['rate']:.1f})")
+        else:
+            print("Karışan çift yok.")
     if "min_proba" in metrics:
         mp = metrics["min_proba"]
         acc = "n/a" if mp["accuracy_accepted"] is None else f"{mp['accuracy_accepted']:.4f}"
