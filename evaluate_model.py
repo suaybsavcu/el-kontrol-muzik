@@ -13,6 +13,7 @@ sınıf bazında precision / recall / F1 raporlar. `--min-proba` verilirse `main
 --min-proba` ile aynı kural uygulanır: kapsama (kabul edilen kare oranı) ve yalnızca
 kabul edilen karelerdeki accuracy de yazdırılır. En sık karışan (gerçek -> tahmin) parmak
 sayısı çiftleri de listelenir (`--top-confusions`), hata analizine nereden başlanacağını gösterir.
+`--bootstrap N` accuracy ve macro F1 için %95 bootstrap güven aralığı verir.
 """
 import argparse
 import json
@@ -41,12 +42,44 @@ def top_confusions(cm: List[List[int]], labels: List[int], n: int = 3) -> List[d
     return cells[:n]
 
 
+def bootstrap_ci(y_true: Sequence[int], y_pred: Sequence[int], n_boot: int = 1000,
+                 seed: int = 0, alpha: float = 0.05) -> dict:
+    """Accuracy ve macro F1 için yüzdelik bootstrap güven aralığı.
+
+    Satırlar yerine koyarak ``n_boot`` kez yeniden örneklenir; her örneklemde metrik
+    hesaplanıp ``alpha/2`` ve ``1 - alpha/2`` yüzdelikleri alınır. Not: ``--record``
+    ile toplanan ardışık kareler birbirine çok benzer, bu yüzden aralık gerçek
+    belirsizlikten dar çıkabilir; farklı kayıtlar arası fark daha güvenilir bir göstergedir.
+    Döndürür: ``{"n_boot", "accuracy": [alt, üst], "macro_f1": [alt, üst]}``.
+    """
+    import numpy as np
+    from sklearn.metrics import f1_score
+
+    if n_boot <= 0:
+        raise ValueError(f"n_boot pozitif olmalı, verilen: {n_boot}")
+    if len(y_true) != len(y_pred) or not y_true:
+        raise ValueError("y_true ve y_pred aynı uzunlukta ve boş olmamalı")
+    yt, yp = np.asarray(y_true), np.asarray(y_pred)
+    rng = np.random.default_rng(seed)
+    accs, f1s = [], []
+    for _ in range(n_boot):
+        idx = rng.integers(0, len(yt), len(yt))
+        accs.append(float(np.mean(yt[idx] == yp[idx])))
+        f1s.append(float(f1_score(yt[idx], yp[idx], labels=sorted(set(yt[idx].tolist())),
+                                  average="macro", zero_division=0)))
+    q = [100 * alpha / 2, 100 * (1 - alpha / 2)]
+    return {"n_boot": n_boot,
+            "accuracy": [float(v) for v in np.percentile(accs, q)],
+            "macro_f1": [float(v) for v in np.percentile(f1s, q)]}
+
+
 def evaluate_saved_model(model, X: List[List[float]], y: List[int],
-                         min_proba: float = 0.0, top_n: int = 3) -> dict:
+                         min_proba: float = 0.0, top_n: int = 3, n_boot: int = 0) -> dict:
     """Modeli (X, y) üzerinde değerlendirir; metrik sözlüğü döndürür.
 
     Etiket listesi hem veride hem modelin sınıflarında geçen etiketlerin birleşimidir;
     böylece modelin hiç görmediği bir parmak sayısı da confusion matrix'te görünür.
+    ``n_boot > 0`` ise ``bootstrap`` anahtarında güven aralıkları da döner (bkz. ``bootstrap_ci``).
     """
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
 
@@ -70,6 +103,8 @@ def evaluate_saved_model(model, X: List[List[float]], y: List[int],
         "unseen_labels": sorted(set(y) - {int(c) for c in model.classes_}),
     }
     metrics["top_confusions"] = top_confusions(metrics["confusion_matrix"], labels, n=top_n)
+    if n_boot > 0:
+        metrics["bootstrap"] = bootstrap_ci(y, y_pred, n_boot=n_boot)
     if min_proba > 0:
         top = [max(row) for row in model.predict_proba(X)]
         accepted = [i for i, p in enumerate(top) if p >= min_proba]
@@ -89,8 +124,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                         help="main.py --min-proba ile aynı eşik; verilirse kapsama ve kabul edilen kare accuracy'si")
     parser.add_argument("--top-confusions", type=int, default=3, metavar="N",
                         help="En sık karışan N (gerçek -> tahmin) çiftini yazdır (varsayılan: 3, 0 = kapalı)")
+    parser.add_argument("--bootstrap", type=int, default=0, metavar="N",
+                        help="Accuracy ve macro F1 için N örneklemli %%95 bootstrap güven aralığı (0 = kapalı)")
     parser.add_argument("--metrics-json", help="Metrikleri JSON olarak kaydet")
     args = parser.parse_args(argv)
+    if args.bootstrap < 0:
+        parser.error("--bootstrap negatif olamaz")
     if not 0.0 <= args.min_proba <= 1.0:
         parser.error("--min-proba 0 ile 1 arasında olmalı")
     if args.top_confusions < 0:
@@ -100,7 +139,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     model = joblib.load(args.model)
     X, y = load_dataset(args.data)
-    metrics = evaluate_saved_model(model, X, y, min_proba=args.min_proba, top_n=args.top_confusions)
+    metrics = evaluate_saved_model(model, X, y, min_proba=args.min_proba, top_n=args.top_confusions,
+                                   n_boot=args.bootstrap)
 
     print(f"Örnek: {metrics['n']}  ({args.data})")
     if metrics["unseen_labels"]:
@@ -108,6 +148,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     print(format_confusion_matrix(metrics["confusion_matrix"], metrics["labels"]))
     print(format_per_class_report(metrics["per_class"]))
     print(f"accuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}")
+    if "bootstrap" in metrics:
+        b = metrics["bootstrap"]
+        print(f"%95 bootstrap aralığı ({b['n_boot']} örneklem): accuracy [{b['accuracy'][0]:.4f}, "
+              f"{b['accuracy'][1]:.4f}]  macro_f1 [{b['macro_f1'][0]:.4f}, {b['macro_f1'][1]:.4f}]")
     if args.top_confusions > 0:
         if metrics["top_confusions"]:
             print("En sık karışan çiftler (gerçek -> tahmin):")

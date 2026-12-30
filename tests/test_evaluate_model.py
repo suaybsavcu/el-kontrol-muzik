@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 pytest.importorskip("sklearn")
 joblib = pytest.importorskip("joblib")
 
-from evaluate_model import evaluate_saved_model, main, top_confusions  # noqa: E402
+from evaluate_model import bootstrap_ci, evaluate_saved_model, main, top_confusions  # noqa: E402
 from train_classifier import load_dataset, refit_on_all  # noqa: E402
 from tests.test_train_classifier import _write_clustered_csv  # noqa: E402
 
@@ -87,3 +87,37 @@ def test_perfect_model_reports_no_confusions(tmp_path):
     _write_clustered_csv(test_csv, seed=1)
     X, y = load_dataset(str(test_csv))
     assert evaluate_saved_model(model, X, y)["top_confusions"] == []
+
+
+def test_bootstrap_ci_brackets_point_estimate_and_is_reproducible():
+    y_true = [0, 0, 0, 0, 2, 2, 2, 2, 5, 5] * 3
+    y_pred = [0, 0, 0, 2, 2, 2, 2, 5, 5, 5] * 3
+    ci = bootstrap_ci(y_true, y_pred, n_boot=300, seed=1)
+    lo, hi = ci["accuracy"]
+    assert ci["n_boot"] == 300
+    assert 0.0 <= lo <= 0.8 <= hi <= 1.0
+    assert ci["macro_f1"][0] <= ci["macro_f1"][1]
+    assert ci == bootstrap_ci(y_true, y_pred, n_boot=300, seed=1)
+
+
+def test_bootstrap_ci_is_a_point_when_predictions_are_perfect():
+    ci = bootstrap_ci([0, 2, 5, 5], [0, 2, 5, 5], n_boot=50)
+    assert ci["accuracy"] == [1.0, 1.0] and ci["macro_f1"] == [1.0, 1.0]
+
+
+@pytest.mark.parametrize("args", [([0], [0], 0), ([], [], 10), ([0, 1], [0], 10)])
+def test_bootstrap_ci_rejects_bad_input(args):
+    with pytest.raises(ValueError):
+        bootstrap_ci(*args[:2], n_boot=args[2])
+
+
+def test_cli_bootstrap_writes_interval_to_json(tmp_path, capsys):
+    model_path = tmp_path / "model.joblib"
+    joblib.dump(_model(tmp_path), model_path)
+    test_csv = tmp_path / "yeni.csv"
+    _write_clustered_csv(test_csv, seed=1)
+    out = tmp_path / "m.json"
+    main(["--model", str(model_path), "--data", str(test_csv), "--bootstrap", "100",
+          "--metrics-json", str(out)])
+    assert "bootstrap aralığı" in capsys.readouterr().out
+    assert json.loads(out.read_text(encoding="utf-8"))["bootstrap"]["n_boot"] == 100

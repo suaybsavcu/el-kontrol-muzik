@@ -70,9 +70,10 @@ python main.py --record veri/arkadas.csv          # başka kişi, ışık ya da 
 python evaluate_model.py --model model.joblib --data veri/arkadas.csv --metrics-json dis_test.json
 python evaluate_model.py --model model.joblib --data veri/arkadas.csv --min-proba 0.8  # main.py ile aynı eşik
 python evaluate_model.py --model model.joblib --data veri/arkadas.csv --top-confusions 5  # en sık karışan 5 çift
+python evaluate_model.py --model model.joblib --data veri/arkadas.csv --bootstrap 1000  # accuracy / macro F1 için %95 güven aralığı
 ```
 
-Accuracy, macro F1, confusion matrix ve sınıf bazında precision / recall / F1 yazdırılır. Model eğitimde hiç görmediği bir parmak sayısıyla karşılaşırsa uyarı verir (JSON'da `unseen_labels`). `--min-proba` verilirse kapsama (eşiği geçen kare oranı) ve yalnızca kabul edilen karelerdeki accuracy de raporlanır (JSON'da `min_proba`). En sık karışan (gerçek -> tahmin) parmak sayısı çiftleri, o gerçek sınıfın yüzde kaçının kaydığıyla birlikte listelenir (`--top-confusions N`, varsayılan 3, `0` kapatır; JSON'da `top_confusions`); ör. `4 -> 5` öne çıkıyorsa bu iki hareket için daha çok ve daha çeşitli örnek kaydetmekle başlanabilir. Bu skor ile `train_classifier.py` test skoru arasındaki fark, modelin yeni ortama ne kadar genellendiğini gösterir.
+Accuracy, macro F1, confusion matrix ve sınıf bazında precision / recall / F1 yazdırılır. Model eğitimde hiç görmediği bir parmak sayısıyla karşılaşırsa uyarı verir (JSON'da `unseen_labels`). `--min-proba` verilirse kapsama (eşiği geçen kare oranı) ve yalnızca kabul edilen karelerdeki accuracy de raporlanır (JSON'da `min_proba`). En sık karışan (gerçek -> tahmin) parmak sayısı çiftleri, o gerçek sınıfın yüzde kaçının kaydığıyla birlikte listelenir (`--top-confusions N`, varsayılan 3, `0` kapatır; JSON'da `top_confusions`); ör. `4 -> 5` öne çıkıyorsa bu iki hareket için daha çok ve daha çeşitli örnek kaydetmekle başlanabilir. `--bootstrap N` satırları N kez yeniden örnekleyerek accuracy ve macro F1 için %95 güven aralığı verir (JSON'da `bootstrap`); ardışık kareler birbirine çok benzediği için bu aralık gerçek belirsizlikten dar çıkabilir. Bu skor ile `train_classifier.py` test skoru arasındaki fark, modelin yeni ortama ne kadar genellendiğini gösterir.
 
 Eğitilen modeli canlı kullanmak için:
 
