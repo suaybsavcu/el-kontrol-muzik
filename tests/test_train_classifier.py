@@ -422,3 +422,54 @@ def test_cli_compare_models_prints_table(tmp_path, capsys):
     main(["--data", str(data), "--k", "3", "--compare-models", "--metrics-json", str(metrics_path)])
     assert "Model karşılaştırması" in capsys.readouterr().out
     assert "logreg" in json.loads(metrics_path.read_text(encoding="utf-8"))["model_comparison"]
+
+
+def test_stratified_subsample_keeps_every_label_and_ratio():
+    from train_classifier import stratified_subsample
+
+    y = [0] * 20 + [1] * 10 + [2] * 2
+    idx = stratified_subsample(y, 0.5, seed=1)
+    picked = [y[i] for i in idx]
+    assert picked.count(0) == 10 and picked.count(1) == 5 and picked.count(2) == 1
+    assert idx == sorted(idx) and len(set(idx)) == len(idx)
+    assert stratified_subsample(y, 0.01) and set(y[i] for i in stratified_subsample(y, 0.01)) == {0, 1, 2}
+    assert stratified_subsample(y, 1.0) == list(range(len(y)))
+    with pytest.raises(ValueError):
+        stratified_subsample(y, 0.0)
+
+
+def test_learning_curve_uses_same_test_set_and_grows_training_size(tmp_path):
+    from train_classifier import learning_curve
+
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=20)
+    X, y = load_dataset(str(path))
+    X_test, y_test = X[::4], y[::4]
+    X_train = [row for i, row in enumerate(X) if i % 4]
+    y_train = [lab for i, lab in enumerate(y) if i % 4]
+    rows = learning_curve(X_train, y_train, X_test, y_test, k=3, fractions=[1.0, 0.25, 0.5])
+    assert [r["fraction"] for r in rows] == [0.25, 0.5, 1.0]
+    assert [r["n_train"] for r in rows] == sorted(r["n_train"] for r in rows)
+    assert rows[-1]["n_train"] == len(X_train)
+    assert rows[-1]["accuracy"] == 1.0  # well-separated clusters
+    mirrored = learning_curve(X_train, y_train, X_test, y_test, k=3, fractions=[1.0], augment_mirror=True)
+    assert mirrored[0]["n_train"] == 2 * len(X_train)
+
+
+def test_main_learning_curve_writes_metrics(tmp_path, capsys):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=20)
+    out = tmp_path / "m.json"
+    main(["--data", str(path), "--k", "3", "--learning-curve", "0.5,1.0", "--metrics-json", str(out)])
+    metrics = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["fraction"] for r in metrics["learning_curve"]] == [0.5, 1.0]
+    assert metrics["learning_curve"][-1]["n_train"] == metrics["n_train"]
+    assert "Öğrenme eğrisi" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["0", "1.5", "a,b"])
+def test_main_rejects_bad_learning_curve(tmp_path, value):
+    path = tmp_path / "veri.csv"
+    _write_clustered_csv(path, per_class=5)
+    with pytest.raises(SystemExit):
+        main(["--data", str(path), "--learning-curve", value])

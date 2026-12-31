@@ -10,6 +10,7 @@ Kullanım:
     python train_classifier.py --data veri/el_noktalari.csv --proba-sweep 0.6,0.8,1.0  # --min-proba seç
     python train_classifier.py --data veri/el_noktalari.csv --augment-mirror   # sol/sağ el ayna kopyası
     python train_classifier.py --data veri/el_noktalari.csv --compare-models   # k-NN'i LogReg / RF ile kıyasla
+    python train_classifier.py --data veri/el_noktalari.csv --learning-curve 0.25,0.5,1.0  # daha çok veri gerekli mi?
 
 Model: özellikleri ölçeklemeden k-NN (özellikler `normalize_noktalar` ile zaten
 bileğe göre ötelenmiş ve [-1, 1] aralığına ölçeklenmiş). Veri katmanlı (stratified)
@@ -34,6 +35,10 @@ kayıtlardan oluşur ve bir test satırının aynası eğitimde bulunmaz (sızı
 
 `--compare-models` aynı eğitim / test ayrımında lojistik regresyon ve random forest da
 eğitip test skorlarını k-NN ve baseline ile tek tabloda yazdırır. Kaydedilen model yine k-NN'dir.
+
+`--learning-curve` eğitim kümesinin verilen oranlarıyla (sınıf oranı korunarak) aynı k ile
+k-NN eğitip hepsini AYNI test kümesinde ölçer. Eğri son noktalarda hâlâ yükseliyorsa daha
+fazla kayıt toplamak işe yarar; düzleştiyse yeni veri yerine özellik / model değişikliği gerekir.
 
 Not: Etiketler kural tabanlı sayımdan (`parmak_say`) gelir; bu yüzden ölçülen başarı
 "model kuralı ne kadar iyi taklit ediyor" sorusunun cevabıdır. Gerçek doğruluk için
@@ -159,7 +164,8 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
                        group_split: bool = False,
                        proba_thresholds: Optional[Sequence[float]] = None,
                        augment_mirror: bool = False,
-                       compare_models: bool = False) -> Tuple[object, dict]:
+                       compare_models: bool = False,
+                       learning_curve_fractions: Optional[Sequence[float]] = None) -> Tuple[object, dict]:
     """Katmanlı ayrım + k-NN eğitimi; (model, metrikler) döndürür.
 
     `group_split=True` ise satırlar `segment_groups` ile kayıt bölümlerine ayrılır ve
@@ -183,6 +189,9 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
 
     `compare_models=True` ise aynı eğitim kümesinde lojistik regresyon ve random forest
     eğitilir; test skorları metriklerde `model_comparison` altında döner (k-NN dahil).
+
+    `learning_curve_fractions` verilirse seçilen k ile `learning_curve` çalıştırılır ve
+    sonuç metriklerde `learning_curve` altında döner (test kümesi her oranda aynıdır).
     """
     from sklearn.dummy import DummyClassifier
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
@@ -217,6 +226,7 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
             X, y, test_size=test_size, random_state=seed, stratify=y
         )
     n_train_original = len(X_train)
+    X_train_original, y_train_original = X_train, y_train
     if augment_mirror:
         X_train, y_train, groups_train = augment_with_mirror(X_train, y_train, groups_train)
     cv_scores = None
@@ -260,9 +270,72 @@ def train_and_evaluate(X: List[List[float]], y: List[int], k: int = 5, test_size
     if compare_models:
         metrics["model_comparison"] = compare_classifiers(X_train, y_train, X_test, y_test, labels, seed)
         metrics["model_comparison"]["knn"] = {"accuracy": metrics["accuracy"], "macro_f1": metrics["macro_f1"]}
+    if learning_curve_fractions:
+        metrics["learning_curve"] = learning_curve(X_train_original, y_train_original, X_test, y_test,
+                                                   model.n_neighbors, learning_curve_fractions, seed,
+                                                   augment_mirror=augment_mirror)
     if cv_scores is not None:
         metrics["cv_macro_f1"] = {str(c): v for c, v in cv_scores.items()}
     return model, metrics
+
+
+def stratified_subsample(y: Sequence[int], fraction: float, seed: int = 42) -> List[int]:
+    """Her etiketten ``round(fraction * n)`` (en az 1) satırın indeksini rastgele seçer.
+
+    Sınıf oranı korunur ve hiçbir etiket eğitimden tamamen düşmez. İndeksler sıralı döner.
+    """
+    import random
+
+    if not 0.0 < fraction <= 1.0:
+        raise ValueError(f"fraction (0, 1] aralığında olmalı, verilen: {fraction}")
+    rng = random.Random(seed)
+    by_label: Dict[int, List[int]] = {}
+    for i, label in enumerate(y):
+        by_label.setdefault(label, []).append(i)
+    chosen: List[int] = []
+    for label in sorted(by_label):
+        idx = by_label[label]
+        n = max(1, round(fraction * len(idx)))
+        chosen.extend(rng.sample(idx, n))
+    return sorted(chosen)
+
+
+def learning_curve(X_train: List[List[float]], y_train: List[int], X_test: List[List[float]],
+                   y_test: List[int], k: int, fractions: Sequence[float], seed: int = 42,
+                   augment_mirror: bool = False) -> List[dict]:
+    """Eğitim kümesinin her oranıyla k-NN eğitir ve sabit test kümesinde skorlar.
+
+    `X_train` ayna kopyası EKLENMEMİŞ eğitim kümesidir; `augment_mirror=True` ise kopyalar
+    alt örneklemeden sonra eklenir (ana eğitimle aynı kural). Her satır:
+    ``{"fraction", "n_train", "accuracy", "macro_f1"}``; `n_train` kopyalar dahil boyuttur.
+    """
+    from sklearn.metrics import accuracy_score, f1_score
+    from sklearn.neighbors import KNeighborsClassifier
+
+    labels = sorted(set(y_train) | set(y_test))
+    rows = []
+    for fraction in sorted(set(fractions)):
+        idx = stratified_subsample(y_train, fraction, seed)
+        X_sub, y_sub = [X_train[i] for i in idx], [y_train[i] for i in idx]
+        if augment_mirror:
+            X_sub, y_sub, _ = augment_with_mirror(X_sub, y_sub)
+        model = KNeighborsClassifier(n_neighbors=min(k, len(X_sub))).fit(X_sub, y_sub)
+        pred = model.predict(X_test)
+        rows.append({
+            "fraction": float(fraction),
+            "n_train": len(X_sub),
+            "accuracy": float(accuracy_score(y_test, pred)),
+            "macro_f1": float(f1_score(y_test, pred, labels=labels, average="macro", zero_division=0)),
+        })
+    return rows
+
+
+def format_learning_curve(rows: List[dict]) -> str:
+    """Öğrenme eğrisi tablosu: oran / eğitim boyutu / accuracy / macro F1."""
+    lines = [f"{'oran':>6} {'eğitim':>7} {'accuracy':>9} {'macro_f1':>9}"]
+    lines += [f"{r['fraction']:>6.2f} {r['n_train']:>7} {r['accuracy']:>9.4f} {r['macro_f1']:>9.4f}"
+              for r in rows]
+    return "\n".join(lines)
 
 
 def compare_classifiers(X_train: List[List[float]], y_train: List[int], X_test: List[List[float]],
@@ -394,6 +467,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--proba-sweep", help="Virgülle ayrılmış olasılık eşikleri (ör. 0.6,0.8,1.0); "
                                               "her eşik için test kümesinde kapsama ve accuracy raporlanır "
                                               "(main.py --min-proba seçimi için)")
+    parser.add_argument("--learning-curve", help="Virgülle ayrılmış eğitim kümesi oranları (ör. 0.25,0.5,1.0); "
+                                                 "her oranla eğitilen k-NN aynı test kümesinde ölçülür")
     args = parser.parse_args(argv)
     if not 0 < args.test_size < 1:
         parser.error("--test-size 0 ile 1 arasında olmalı")
@@ -420,12 +495,22 @@ def main(argv: Optional[List[str]] = None) -> None:
         if not proba_thresholds or not all(0.0 <= t <= 1.0 for t in proba_thresholds):
             parser.error("--proba-sweep eşikleri 0 ile 1 arasında olmalı")
 
+    lc_fractions = None
+    if args.learning_curve:
+        try:
+            lc_fractions = [float(v) for v in args.learning_curve.split(",") if v.strip()]
+        except ValueError:
+            parser.error("--learning-curve virgülle ayrılmış sayılar olmalı (ör. 0.25,0.5,1.0)")
+        if not lc_fractions or not all(0.0 < f <= 1.0 for f in lc_fractions):
+            parser.error("--learning-curve oranları 0'dan büyük ve en fazla 1 olmalı")
+
     X, y = load_dataset(args.data)
     model, metrics = train_and_evaluate(X, y, k=args.k, test_size=args.test_size, seed=args.seed,
                                         k_candidates=k_candidates, group_split=args.group_split,
                                         proba_thresholds=proba_thresholds,
                                         augment_mirror=args.augment_mirror,
-                                        compare_models=args.compare_models)
+                                        compare_models=args.compare_models,
+                                        learning_curve_fractions=lc_fractions)
     if "cv_macro_f1" in metrics:
         scores = "  ".join(f"k={c}: {v:.4f}" for c, v in metrics["cv_macro_f1"].items())
         print(f"CV macro F1 (eğitim kümesi): {scores}  -> seçilen k={metrics['k']}")
@@ -444,6 +529,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     if "model_comparison" in metrics:
         print("Model karşılaştırması (aynı test kümesi, macro F1'e göre sıralı):")
         print(format_model_comparison(metrics["model_comparison"], base))
+
+    if "learning_curve" in metrics:
+        print(f"Öğrenme eğrisi (aynı test kümesi, k={metrics['k']}):")
+        print(format_learning_curve(metrics["learning_curve"]))
 
     if "proba_sweep" in metrics:
         print("Olasılık eşiği taraması (test kümesi, main.py --min-proba için):")
