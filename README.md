@@ -48,6 +48,17 @@ python main.py --record veri/el_noktalari.csv              # el noktalarını et
 
 `--record` verilirse, parmak sayısı kararlı olduğu her karede o elin 21 noktası CSV'ye eklenir: `etiket, x0, y0, ..., x20, y20` (etiket = kararlı parmak sayısı, 0–5). Noktalar bileğe göre ötelenip en uzak noktaya bölünerek normalize edilir (`normalize_noktalar`), yani elin karedeki konumu ve kameraya uzaklığı özellikleri değiştirmez. Dosya varsa sona eklenir; var olan dosyanın başlığı bu biçimde değilse (başka bir CSV) program kayda başlamadan hata verir, böylece veri seti bozulmaz. Bu veri, kural tabanlı sayıma alternatif bir makine öğrenmesi sınıflandırıcısı eğitmek için kullanılabilir.
 
+### Veri seti kontrolü (`dataset_stats.py`)
+
+Eğitimden önce toplanan CSV'nin dengeli olup olmadığına bakın:
+
+```bash
+python dataset_stats.py --data veri/el_noktalari.csv
+python dataset_stats.py --data veri/el_noktalari.csv --max-imbalance 2 --json-out veri_ozeti.json
+```
+
+Her parmak sayısı için satır sayısı, oranı ve kaç ayrı kayıt bölümünde (aynı etiketli ardışık satırlar) toplandığı, en büyük / en küçük sınıf oranı ve birebir yinelenen satır sayısı yazdırılır. Hiç kaydı olmayan parmak sayıları, tek bölümde kaydedilmiş etiketler (`--group-split` için en az 2 bölüm gerekir), `--max-imbalance` (varsayılan 3) eşiğini aşan dengesizlik ve aynı özelliklerle farklı etiket almış satırlar için uyarı verilir. Betik model eğitmez; hangi hareketten daha fazla kayıt toplanacağını göstermek içindir.
+
 ### Sınıflandırıcı eğitimi (`train_classifier.py`)
 
 ```bash
@@ -108,7 +119,8 @@ Toplanan CSV katmanlı (stratified) olarak eğitim / test kümesine ayrılır, k
 ├── gesture.py        # parmak sayma (kural ya da eğitilmiş model: model_ile_say), titreşim filtresi, müzik durum makinesi, çalma listesi, nokta normalizasyonu ve CSV kaydı (saf Python)
 ├── train_classifier.py  # --record CSV'sinden k-NN eğitimi ve değerlendirmesi (accuracy, macro F1, confusion matrix, sınıf bazında P/R/F1, baseline)
 ├── evaluate_model.py # kaydedilmiş modeli ayrı bir CSV'de (başka kişi / ortam) değerlendirir
-├── tests/            # gesture.py, train_classifier.py ve evaluate_model.py birim testleri (kamera gerekmez)
+├── dataset_stats.py  # --record CSV'sinin sınıf dengesi, kayıt bölümleri ve yinelenen satırları
+├── tests/            # gesture.py, train_classifier.py, evaluate_model.py ve dataset_stats.py birim testleri (kamera gerekmez)
 └── requirements.txt
 ```
 
